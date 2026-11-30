@@ -1,0 +1,357 @@
+"""Tests for price parsing and structured offer extraction."""
+
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+from curl_cffi import requests as curl_requests
+
+from counteroffer.extractor import extract_offer_from_html, fetch_and_extract, parse_price
+from counteroffer.models import Availability, SearchHit
+
+
+def test_parse_price_handles_polish_and_english_formats() -> None:
+    assert parse_price("1 299,00 zł") == Decimal("1299.00")
+    assert parse_price("1\xa0299,50 PLN") == Decimal("1299.50")
+    assert parse_price("49.90") == Decimal("49.90")
+    assert parse_price("1,299.99") == Decimal("1299.99")
+    assert parse_price("0,00 zł") is None
+    assert parse_price("brak ceny") is None
+
+
+def test_extract_from_jsonld_graph_prefers_in_stock_lowest_offer() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {"@type": "WebPage", "name": "Ignored"},
+          {
+            "@type": ["Product"],
+            "name": "Czujnik temperatury DHT22",
+            "mpn": "DHT22-MOD",
+            "offers": [
+              {"@type": "Offer", "price": "19.90", "priceCurrency": "PLN", "availability": "https://schema.org/OutOfStock"},
+              {"@type": "Offer", "price": "24,50", "priceCurrency": "PLN", "availability": "https://schema.org/InStock"}
+            ]
+          }
+        ]
+      }
+      </script>
+    </head><body></body></html>
+    """
+    offer = extract_offer_from_html("https://kamami.pl/dht22", "kamami.pl", html)
+    assert offer is not None
+    assert offer.source == "json-ld"
+    assert offer.price == Decimal("24.50")
+    assert offer.currency == "PLN"
+    assert offer.availability == Availability.IN_STOCK
+    assert offer.sku == "DHT22-MOD"
+
+
+def test_extract_from_opengraph_fallback() -> None:
+    html = """
+    <html><head>
+      <meta property="og:title" content="Czujnik DHT22" />
+      <meta property="product:price:amount" content="29,99" />
+      <meta property="product:price:currency" content="PLN" />
+      <meta property="product:availability" content="in stock" />
+    </head><body></body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.avt.pl/dht22", "sklep.avt.pl", html)
+    assert offer is not None
+    assert offer.source == "opengraph"
+    assert offer.price == Decimal("29.99")
+    assert offer.availability == Availability.IN_STOCK
+
+
+def test_extract_from_microdata_fallback() -> None:
+    html = """
+    <html><body>
+      <div itemscope itemtype="http://schema.org/Product">
+        <span itemprop="name">Czujnik DHT22</span>
+        <span itemprop="price" content="31.00">31,00</span>
+        <meta itemprop="priceCurrency" content="PLN" />
+        <link itemprop="availability" href="http://schema.org/InStock" />
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://msalamon.pl/dht22", "msalamon.pl", html)
+    assert offer is not None
+    assert offer.source == "microdata"
+    assert offer.price == Decimal("31.00")
+    assert offer.title == "Czujnik DHT22"
+
+
+def test_jsonld_price_specification_prefers_list_price_over_sale_and_omnibus() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Czujnik DHT22",
+        "offers": {
+          "@type": "Offer",
+          "priceCurrency": "PLN",
+          "availability": "https://schema.org/InStock",
+          "priceSpecification": [
+            {"@type": "UnitPriceSpecification", "priceType": "https://schema.org/SalePrice", "price": "19.90"},
+            {"@type": "UnitPriceSpecification", "priceType": "https://schema.org/ListPrice", "price": "27.50"},
+            {"@type": "UnitPriceSpecification", "priceType": "https://schema.org/LowestPrice", "price": "17.00"}
+          ]
+        }
+      }
+      </script>
+    </head><body></body></html>
+    """
+    offer = extract_offer_from_html("https://kamami.pl/dht22", "kamami.pl", html)
+    assert offer is not None
+    assert offer.price == Decimal("27.50")
+    assert offer.promo_price == Decimal("19.90")
+    assert offer.is_promotional is True
+
+
+def test_html_regular_price_overrides_jsonld_promo_and_ignores_omnibus_and_related() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Czujnik DHT22",
+        "offers": {
+          "@type": "Offer",
+          "price": "19.90",
+          "priceCurrency": "PLN",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+      </script>
+    </head><body>
+      <div class="summary">
+        <p class="price">
+          <del><span class="woocommerce-Price-amount">26,90 zł</span></del>
+          <ins><span class="woocommerce-Price-amount">19,90 zł</span></ins>
+        </p>
+        <p class="omnibus">Najniższa cena z 30 dni: <del>17,50 zł</del></p>
+      </div>
+      <div class="related">
+        <del><span class="woocommerce-Price-amount">99,00 zł</span></del>
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.pl/dht22", "sklep.pl", html)
+    assert offer is not None
+    assert offer.price == Decimal("26.90")
+    assert offer.promo_price == Decimal("19.90")
+    assert offer.is_promotional is True
+
+
+def test_html_regular_price_works_with_opengraph_and_ignores_lower_or_foreign_del() -> None:
+    html = """
+    <html><head>
+      <meta property="og:title" content="Czujnik DHT22" />
+      <meta property="product:price:amount" content="22.00" />
+      <meta property="product:price:currency" content="PLN" />
+    </head><body>
+      <p>Najniższa cena z 30 dni: <del>18,00 zł</del></p>
+      <del>10,00 EUR</del>
+      <span class="regular-price">29,50 zł</span>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.pl/dht22", "sklep.pl", html)
+    assert offer is not None
+    assert offer.source == "opengraph"
+    assert offer.price == Decimal("29.50")
+    assert offer.promo_price == Decimal("22.00")
+    assert offer.is_promotional is True
+
+
+def test_html_regular_price_handles_prestashop_bem_and_aria_label() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "http://schema.org/",
+        "@type": "Product",
+        "name": "DHT22 czujnik temperatury i wilgotności AM2302",
+        "offers": {
+          "@type": "Offer",
+          "price": 25.02,
+          "priceCurrency": "PLN",
+          "availability": "http://schema.org/InStock"
+        }
+      }
+      </script>
+    </head><body>
+      <div class="product-prices">
+        <div class="product-price">
+          <span class="price" aria-label="Cena">25 02 zł</span>
+          <div class="product-price-column-disc">
+            <span class="price price--regular" aria-label="Cena podstawowa">27,80\xa0zł</span>
+          </div>
+        </div>
+        <p class="x13pricehistory__text">Najniższa cena produktu 25,02 zł z dnia 30.11.2026</p>
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html(
+        "https://elektroweb.pl/pl/czujniki-temperatury/2-dht22.html",
+        "elektroweb.pl",
+        html,
+    )
+    assert offer is not None
+    assert offer.price == Decimal("27.80")
+    assert offer.promo_price == Decimal("25.02")
+    assert offer.is_promotional is True
+
+
+def test_fetch_and_extract_uses_curl_cffi_impersonation_and_handles_errors() -> None:
+    hit = SearchHit(url="https://x-kom.pl/p/1", domain="x-kom.pl", title="Monitor")
+    ok_resp = MagicMock(
+        status_code=200,
+        url="https://x-kom.pl/p/1",
+        headers={"Content-Type": "text/html; charset=utf-8"},
+        content=b'<meta property="og:title" content="Monitor" /><meta property="product:price:amount" content="499.00" />',
+    )
+    with patch("counteroffer.extractor.curl_requests.get", return_value=ok_resp) as mock_get:
+        offer, err = fetch_and_extract(hit)
+
+    assert err is None
+    assert offer is not None
+    assert offer.price == Decimal("499.00")
+    assert mock_get.call_args.kwargs["impersonate"] == "chrome"
+
+    with patch(
+        "counteroffer.extractor.curl_requests.get",
+        side_effect=curl_requests.RequestsError("timeout"),
+    ):
+        offer2, err2 = fetch_and_extract(hit)
+
+    assert offer2 is None
+    assert err2 is not None and "błąd pobierania:" in err2
+
+
+def test_jsonld_prefers_new_offer_over_used_and_flags_used_condition() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Monitor AOC 25G42E",
+        "offers": {
+          "@type": "Offer",
+          "price": "419.00",
+          "priceCurrency": "PLN",
+          "availability": "https://schema.org/InStock",
+          "itemCondition": "https://schema.org/UsedCondition"
+        }
+      }
+      </script>
+    </head><body></body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.pl/aoc", "sklep.pl", html)
+    assert offer is not None
+    assert offer.is_used_or_outlet is True
+
+
+def test_html_unavailability_overrides_stale_jsonld_instock() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        "name": "Dysk WD Red Plus 4TB HDD",
+        "offers": {
+          "@type": "Offer",
+          "priceCurrency": "PLN",
+          "price": "999.99",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+      </script>
+    </head><body>
+      <div class="product-show-offer-unavailable">
+        <h6 class="header"><span>Produkt chwilowo</span><span class="unavailable">niedostępny</span></h6>
+        <span class="text is-small">Powiadom mnie, jeśli produkt będzie dostępny.</span>
+        <button class="spark-button notify-button">Powiadom mnie</button>
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html(
+        "https://www.electro.pl/komputery/dysk-wd-red-plus-4tb-hdd",
+        "electro.pl",
+        html,
+    )
+    assert offer is not None
+    assert offer.availability == Availability.OUT_OF_STOCK
+
+
+def test_html_unavailability_phrase_overrides_instock_without_related_false_positives() -> None:
+    unavailable_html = """
+    <html><head>
+      <meta property="og:title" content="Dysk WD Red Plus 4TB" />
+      <meta property="product:price:amount" content="1050.00" />
+      <meta property="product:availability" content="in stock" />
+    </head><body>
+      <div class="buy-box"><p>Brak w magazynie — powiadom o dostępności</p></div>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.pl/dysk", "sklep.pl", unavailable_html)
+    assert offer is not None
+    assert offer.availability == Availability.OUT_OF_STOCK
+
+    available_html = """
+    <html><head>
+      <meta property="og:title" content="Dysk WD Red Plus 4TB" />
+      <meta property="product:price:amount" content="1050.00" />
+      <meta property="product:availability" content="in stock" />
+    </head><body>
+      <div class="buy-box"><p>Produkt chwilowo niedostępny w salonach stacjonarnych, dostępny online</p></div>
+      <div style="display: none"><span>Produkt chwilowo niedostępny</span></div>
+      <div class="related"><p>Brak w magazynie</p></div>
+    </body></html>
+    """
+    offer_ok = extract_offer_from_html("https://sklep.pl/dysk", "sklep.pl", available_html)
+    assert offer_ok is not None
+    assert offer_ok.availability == Availability.IN_STOCK
+
+
+def test_extract_from_mediamarkt_html_selectors_and_buyaction_jsonld() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "BuyAction",
+        "object": {
+          "@type": "Product",
+          "sku": "1278283",
+          "name": "Dysk zewnętrzny SEAGATE Expansion Portable 1 TB Czarny STEA1000400"
+        }
+      }
+      </script>
+    </head><body>
+      <div data-test="cofr-price mms-price">
+        <span>187,99\xa0zł</span>
+      </div>
+      <section data-test="mms-pdp-details-availability">
+        <div data-test="mms-cofr-delivery_NOT_AVAILABLE">Niestety dostawa nie jest możliwa</div>
+        <div data-test="mms-cofr-pickup_NOT_AVAILABLE_ANYWHERE">Brak możliwości odbioru</div>
+      </section>
+    </body></html>
+    """
+    offer = extract_offer_from_html(
+        "https://mediamarkt.pl/pl/product/_dysk-zewnetrzny-seagate-1278283.html",
+        "mediamarkt.pl",
+        html,
+    )
+    assert offer is not None
+    assert offer.source == "html-selector"
+    assert offer.price == Decimal("187.99")
+    assert offer.currency == "PLN"
+    assert offer.sku == "1278283"
+    assert offer.availability == Availability.OUT_OF_STOCK

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "counteroffer-search"
+version = "0.1.0"
+description = "Wyszukiwarka kontrofert zakupowych dla kół naukowych (oparta o SearXNG)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "curl-cffi>=0.7",
+    "lxml>=5.0",
+    "requests>=2.31",
+    "rich>=13.0",
+    "Unidecode>=1.3",
+]
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.115",
+    "pydantic>=2.7",
+    "uvicorn[standard]>=0.30",
+]
+dev = [
+    "pytest>=7.4",
+]
+
+[project.scripts]
+counteroffer = "counteroffer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
