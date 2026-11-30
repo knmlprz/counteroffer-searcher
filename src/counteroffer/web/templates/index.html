@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Wyszukiwarka kontrofert — Koło Naukowe</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+    header { margin-bottom: 20px; }
+    h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+    }
+    .field-wide { grid-column: span 2; }
+    @media (max-width: 640px) { .field-wide { grid-column: span 1; } }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+    input:focus, select:focus {
+      outline: 2px solid var(--accent);
+      border-color: transparent;
+    }
+    .options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .check {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0;
+      color: var(--text);
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    .check input { width: auto; }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 16px;
+    }
+    button[type="submit"] {
+      background: var(--accent);
+      color: #082f49;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    button[type="submit"]:hover { background: var(--accent-hover); }
+    button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
+    .status { color: var(--muted); font-size: 0.9rem; }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin-bottom: 14px;
+      font-size: 0.92rem;
+      border: 1px solid var(--border);
+    }
+    .alert-err { background: rgba(239, 68, 68, 0.12); border-color: var(--err); }
+    .alert-warn { background: rgba(245, 158, 11, 0.12); border-color: var(--warn); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.92rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; }
+    .num { text-align: right; white-space: nowrap; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+    .badge-ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
+    .badge-warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.4); }
+    .badge-muted { color: var(--muted); border-color: var(--border); }
+    .badge-err { color: var(--err); border-color: rgba(239, 68, 68, 0.4); }
+    a { color: var(--accent); text-decoration: none; word-break: break-all; }
+    a:hover { text-decoration: underline; }
+    .meta { color: var(--muted); font-size: 0.82rem; margin-top: 3px; }
+    .copy-btn {
+      margin-top: 6px;
+      padding: 3px 8px;
+      font-size: 0.78rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); }
+    details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+    .rejected-list { margin: 10px 0 0; padding-left: 18px; font-size: 0.86rem; color: var(--muted); }
+    .rejected-list li { margin-bottom: 6px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Wyszukiwarka kontrofert</h1>
+      <p class="subtitle">Dobór droższej lub równej kontroferty dla zakupów koła naukowego (bez Allegro, Temu, AliExpress i Amazon).</p>
+    </header>
+
+    <form id="search-form" class="card">
+      <div class="grid">
+        <div class="field-wide">
+          <label for="product_name">Nazwa przedmiotu</label>
+          <input id="product_name" name="product_name" required placeholder="np. WD RED PLUS 4TB 5400obr. 128MB" />
+        </div>
+        <div>
+          <label for="product_code">Kod producenta / MPN / EAN (opcjonalnie)</label>
+          <input id="product_code" name="product_code" placeholder="np. WD40EFPX" />
+        </div>
+        <div>
+          <label for="base_store">Sklep bazowy (domena lub URL)</label>
+          <input id="base_store" name="base_store" required placeholder="np. x-kom.pl" />
+        </div>
+        <div>
+          <label for="base_price">Cena bazowa</label>
+          <input id="base_price" name="base_price" required inputmode="decimal" placeholder="np. 999.00" />
+        </div>
+        <div>
+          <label for="base_currency">Waluta</label>
+          <select id="base_currency" name="base_currency">
+            <option value="PLN" selected>PLN</option>
+            <option value="EUR">EUR</option>
+            <option value="USD">USD</option>
+            <option value="GBP">GBP</option>
+          </select>
+        </div>
+        <div>
+          <label for="provider">Źródło wyszukiwania</label>
+          <select id="provider" name="provider">
+            <option value="auto" selected>auto (Serper -> Brave -> SearXNG)</option>
+            <option value="serper">serper</option>
+            <option value="serper-shopping">serper-shopping</option>
+            <option value="brave">brave</option>
+            <option value="searxng">searxng</option>
+          </select>
+        </div>
+        <div>
+          <label for="max_results">Limit kandydatów</label>
+          <input id="max_results" name="max_results" type="number" min="1" max="50" value="15" />
+        </div>
+      </div>
+
+      <div class="options">
+        <label class="check"><input type="checkbox" id="include_unavailable" /> Uwzględniaj niedostępne</label>
+        <label class="check"><input type="checkbox" id="strict_no_hybrid" /> Odrzucaj sklepy hybrydowe (Empik, Morele...)</label>
+        <label class="check"><input type="checkbox" id="allow_used" /> Uwzględniaj outlet / używane</label>
+        <label class="check"><input type="checkbox" id="use_cache" checked /> Użyj lokalnego cache</label>
+      </div>
+
+      <div class="actions">
+        <button id="submit-btn" type="submit">Szukaj kontrofert</button>
+        <span id="status" class="status"></span>
+      </div>
+    </form>
+
+    <div id="error-box" class="alert alert-err hidden"></div>
+    <div id="warnings-box" class="alert alert-warn hidden"></div>
+
+    <section id="results-card" class="card hidden">
+      <div id="results-meta" class="meta" style="margin-bottom: 12px;"></div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Sklep</th>
+              <th class="num">Cena</th>
+              <th class="num">Różnica</th>
+              <th>Dostępność</th>
+              <th class="num">Dopasowanie</th>
+              <th>Oferta</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="rejected-card" class="card hidden">
+      <details>
+        <summary id="rejected-summary">Odrzucone / pominięte (0)</summary>
+        <ul id="rejected-list" class="rejected-list"></ul>
+      </details>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById("search-form");
+    const submitBtn = document.getElementById("submit-btn");
+    const statusEl = document.getElementById("status");
+    const errorBox = document.getElementById("error-box");
+    const warningsBox = document.getElementById("warnings-box");
+    const resultsCard = document.getElementById("results-card");
+    const resultsMeta = document.getElementById("results-meta");
+    const resultsBody = document.getElementById("results-body");
+    const rejectedCard = document.getElementById("rejected-card");
+    const rejectedSummary = document.getElementById("rejected-summary");
+    const rejectedList = document.getElementById("rejected-list");
+
+    const AVAILABILITY_MAP = {
+      in_stock: ["dostępny", "badge-ok"],
+      preorder: ["przedsprzedaż", "badge-warn"],
+      unknown: ["nieznana", "badge-muted"],
+      out_of_stock: ["niedostępny", "badge-err"],
+    };
+
+    function clearEl(el) {
+      while (el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function addTextCell(row, text, cls) {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text;
+      row.appendChild(td);
+      return td;
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errorBox.classList.add("hidden");
+      warningsBox.classList.add("hidden");
+      resultsCard.classList.add("hidden");
+      rejectedCard.classList.add("hidden");
+      clearEl(resultsBody);
+      clearEl(rejectedList);
+
+      const rawPrice = document.getElementById("base_price").value.trim().replace(",", ".");
+      const payload = {
+        product_name: document.getElementById("product_name").value.trim(),
+        product_code: document.getElementById("product_code").value.trim() || null,
+        base_store: document.getElementById("base_store").value.trim(),
+        base_price: rawPrice,
+        base_currency: document.getElementById("base_currency").value,
+        provider: document.getElementById("provider").value,
+        max_results: Number(document.getElementById("max_results").value || 15),
+        include_unavailable: document.getElementById("include_unavailable").checked,
+        allow_hybrid_marketplaces: !document.getElementById("strict_no_hybrid").checked,
+        allow_used: document.getElementById("allow_used").checked,
+        use_cache: document.getElementById("use_cache").checked,
+      };
+
+      submitBtn.disabled = true;
+      statusEl.textContent = "Wyszukiwanie i pobieranie stron sklepów...";
+
+      try {
+        const res = await fetch("/api/counteroffers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || `Błąd HTTP ${res.status}`);
+        }
+
+        if (data.unresponsive_engines && data.unresponsive_engines.length > 0) {
+          const engines = data.unresponsive_engines.map((x) => `${x.engine} (${x.reason})`).join(", ");
+          warningsBox.textContent = `Uwaga — niedziałające silniki: ${engines}`;
+          warningsBox.classList.remove("hidden");
+        }
+
+        resultsMeta.textContent = `Provider: ${data.provider} | Zapytania: ${data.queries_sent.join(" ; ")} | Znaleziono: ${data.counteroffers.length}`;
+        resultsCard.classList.remove("hidden");
+
+        if (data.counteroffers.length === 0) {
+          const row = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 7;
+          td.textContent = "Nie znaleziono pasujących kontrofert (>= cena bazowa). Spróbuj dodać kod producenta lub zwiększyć limit kandydatów.";
+          row.appendChild(td);
+          resultsBody.appendChild(row);
+        } else {
+          data.counteroffers.forEach((item, idx) => {
+            const row = document.createElement("tr");
+            addTextCell(row, String(idx + 1), "num");
+
+            const storeTd = document.createElement("td");
+            const storeStrong = document.createElement("strong");
+            storeStrong.textContent = item.domain;
+            storeTd.appendChild(storeStrong);
+            if (item.hybrid_marketplace_warning) {
+              const br = document.createElement("br");
+              const warn = document.createElement("span");
+              warn.className = "badge badge-warn";
+              warn.textContent = "sprawdź sprzedawcę";
+              storeTd.appendChild(br);
+              storeTd.appendChild(warn);
+            }
+            row.appendChild(storeTd);
+
+            const priceTd = document.createElement("td");
+            priceTd.className = "num";
+            let priceText = `${item.price} ${item.currency}`;
+            if (item.currency !== "PLN" && item.price_pln) {
+              priceText += ` (~${item.price_pln} PLN)`;
+            }
+            priceTd.textContent = priceText;
+            if (item.is_promotional && item.promo_price) {
+              const promoDiv = document.createElement("div");
+              promoDiv.className = "meta";
+              promoDiv.textContent = `promo: ${item.promo_price} ${item.currency}`;
+              priceTd.appendChild(promoDiv);
+            }
+            row.appendChild(priceTd);
+
+            const sign = Number(item.price_diff_pln) > 0 ? "+" : "";
+            addTextCell(row, `${sign}${item.price_diff_pln} PLN (${item.price_ratio.toFixed(2)}x)`, "num");
+
+            const availTd = document.createElement("td");
+            const [availLabel, availCls] = AVAILABILITY_MAP[item.availability] || ["nieznana", "badge-muted"];
+            const availBadge = document.createElement("span");
+            availBadge.className = `badge ${availCls}`;
+            availBadge.textContent = availLabel;
+            availTd.appendChild(availBadge);
+            row.appendChild(availTd);
+
+            const matchTd = document.createElement("td");
+            matchTd.className = "num";
+            matchTd.textContent = `${Math.round(item.match_score * 100)}%`;
+            if (item.code_matched) {
+              const codeBadge = document.createElement("span");
+              codeBadge.className = "badge badge-ok";
+              codeBadge.style.marginLeft = "6px";
+              codeBadge.textContent = "kod";
+              matchTd.appendChild(codeBadge);
+            }
+            row.appendChild(matchTd);
+
+            const offerTd = document.createElement("td");
+            const titleDiv = document.createElement("div");
+            titleDiv.textContent = item.title;
+            const link = document.createElement("a");
+            link.href = item.url;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = item.url;
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "copy-btn";
+            copyBtn.textContent = "Kopiuj do wniosku";
+            copyBtn.addEventListener("click", async () => {
+              const text = `${item.domain} — ${item.price} ${item.currency} — ${item.url}`;
+              await navigator.clipboard.writeText(text);
+              copyBtn.textContent = "Skopiowano!";
+              setTimeout(() => { copyBtn.textContent = "Kopiuj do wniosku"; }, 1500);
+            });
+            offerTd.appendChild(titleDiv);
+            offerTd.appendChild(link);
+            offerTd.appendChild(document.createElement("br"));
+            offerTd.appendChild(copyBtn);
+            row.appendChild(offerTd);
+
+            resultsBody.appendChild(row);
+          });
+        }
+
+        if (data.rejected && data.rejected.length > 0) {
+          rejectedSummary.textContent = `Odrzucone / pominięte (${data.rejected.length})`;
+          data.rejected.forEach((r) => {
+            const li = document.createElement("li");
+            const dom = document.createElement("strong");
+            dom.textContent = r.domain;
+            const txt = document.createTextNode(` — ${r.reason} (`);
+            const a = document.createElement("a");
+            a.href = r.url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            a.textContent = r.url;
+            li.appendChild(dom);
+            li.appendChild(txt);
+            li.appendChild(a);
+            li.appendChild(document.createTextNode(")"));
+            rejectedList.appendChild(li);
+          });
+          rejectedCard.classList.remove("hidden");
+        }
+
+        statusEl.textContent = "Gotowe.";
+      } catch (err) {
+        errorBox.textContent = err.message || "Wystąpił nieznany błąd.";
+        errorBox.classList.remove("hidden");
+        statusEl.textContent = "";
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

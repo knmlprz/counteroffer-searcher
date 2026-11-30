@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 
 from curl_cffi import requests as curl_requests
 
-from counteroffer.extractor import extract_offer_from_html, fetch_and_extract, parse_price
-from counteroffer.models import Availability, SearchHit
+from counteroffer.domain.models import Availability, SearchHit
+from counteroffer.extraction import extract_offer_from_html, fetch_and_extract, parse_price
 
 
 def test_parse_price_handles_polish_and_english_formats() -> None:
@@ -215,7 +215,7 @@ def test_fetch_and_extract_uses_curl_cffi_impersonation_and_handles_errors() -> 
         headers={"Content-Type": "text/html; charset=utf-8"},
         content=b'<meta property="og:title" content="Monitor" /><meta property="product:price:amount" content="499.00" />',
     )
-    with patch("counteroffer.extractor.curl_requests.get", return_value=ok_resp) as mock_get:
+    with patch("counteroffer.extraction.fetcher.curl_requests.get", return_value=ok_resp) as mock_get:
         offer, err = fetch_and_extract(hit)
 
     assert err is None
@@ -224,7 +224,7 @@ def test_fetch_and_extract_uses_curl_cffi_impersonation_and_handles_errors() -> 
     assert mock_get.call_args.kwargs["impersonate"] == "chrome"
 
     with patch(
-        "counteroffer.extractor.curl_requests.get",
+        "counteroffer.extraction.fetcher.curl_requests.get",
         side_effect=curl_requests.RequestsError("timeout"),
     ):
         offer2, err2 = fetch_and_extract(hit)

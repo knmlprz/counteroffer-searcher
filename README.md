@@ -50,3 +50,20 @@ uv run counteroffer "monitor AOC 25G42E" --provider serper-shopping --base-store
 ```bash
 uv run pytest
 ```
+
+## Aplikacja webowa (FastAPI)
+
+Zainstaluj zależności API i uruchom serwer lokalnie:
+
+```bash
+uv sync --extra api --extra dev
+uv run counteroffer-api
+# lub w trybie developerskim z przeładowaniem:
+uv run uvicorn counteroffer.web.app:app --reload
+```
+
+Dostępne adresy:
+- `http://127.0.0.1:8000/` — formularz WWW z tabelą wyników i sekcją odrzuconych ofert
+- `http://127.0.0.1:8000/docs` — dokumentacja OpenAPI (Swagger)
+- `POST /api/counteroffers` — endpoint JSON
+- `GET /health` — status serwisu i aktywnego providera

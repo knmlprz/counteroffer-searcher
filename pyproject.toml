@@ -24,11 +24,13 @@ api = [
     "uvicorn[standard]>=0.30",
 ]
 dev = [
+    "httpx>=0.27",
     "pytest>=7.4",
 ]
 
 [project.scripts]
 counteroffer = "counteroffer.cli:main"
+counteroffer-api = "counteroffer.web.app:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]

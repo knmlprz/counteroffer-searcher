@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
 from pathlib import Path
 
 from curl_cffi import requests as curl_requests
 
-from .extractor import fetch_and_extract
-from .matcher import evaluate_candidate, rank_counteroffers
-from .models import (
+from .domain.matcher import evaluate_candidate, rank_counteroffers
+from .domain.models import (
     CounterofferQuery,
     RankedCounteroffer,
     RejectedCandidate,
     SearchReport,
 )
+from .extraction import fetch_and_extract
 from .search import (
     DEFAULT_CACHE_PATH,
     DEFAULT_CACHE_TTL_SECONDS,
@@ -123,3 +123,63 @@ def find_counteroffers(
         rejected=rejected,
         unresponsive_engines=unresponsive_engines,
     )
+
+
+def load_env_file(env_path: Path = Path(".env")) -> None:
+    """Load non-empty KEY=VALUE pairs from a local .env file without overriding shell env."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and value:
+            os.environ.setdefault(key, value)
+
+
+def report_to_dict(report: SearchReport) -> dict:
+    """Serialize a SearchReport into a JSON-compatible dictionary."""
+    return {
+        "query": {
+            "product_name": report.query.product_name,
+            "base_store": report.query.base_store,
+            "base_price": str(report.query.base_price),
+            "base_currency": report.query.base_currency,
+            "product_code": report.query.product_code,
+        },
+        "provider": report.provider,
+        "queries_sent": report.queries_sent,
+        "unresponsive_engines": [
+            {"engine": engine, "reason": reason}
+            for engine, reason in report.unresponsive_engines
+        ],
+        "counteroffers": [
+            {
+                "domain": item.offer.domain,
+                "title": item.offer.title,
+                "price": str(item.offer.price),
+                "currency": item.offer.currency,
+                "price_pln": str(item.offer.price_pln),
+                "price_diff_pln": str(item.price_diff_pln),
+                "price_ratio": item.price_ratio,
+                "availability": item.offer.availability.value,
+                "match_score": item.match_score,
+                "code_matched": item.code_matched,
+                "source": item.offer.source,
+                "is_promotional": item.offer.is_promotional,
+                "promo_price": str(item.offer.promo_price) if item.offer.promo_price else None,
+                "hybrid_marketplace_warning": item.offer.hybrid_marketplace_warning,
+                "url": item.offer.url,
+            }
+            for item in report.counteroffers
+        ],
+        "rejected": [
+            {"domain": r.domain, "reason": r.reason, "url": r.url}
+            for r in report.rejected
+        ],
+    }

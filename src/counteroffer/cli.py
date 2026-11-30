@@ -7,14 +7,13 @@ import json
 import os
 import sys
 from decimal import Decimal, InvalidOperation
-from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
 
-from .models import Availability, CounterofferQuery, SearchReport
+from .domain.models import Availability, CounterofferQuery, SearchReport
 from .search import DEFAULT_ENGINES, SearchError
-from .service import find_counteroffers
+from .service import find_counteroffers, load_env_file, report_to_dict
 
 _AVAILABILITY_LABELS: dict[Availability, str] = {
     Availability.IN_STOCK: "[green]dostępny[/green]",
@@ -23,22 +22,7 @@ _AVAILABILITY_LABELS: dict[Availability, str] = {
     Availability.OUT_OF_STOCK: "[red]niedostępny[/red]",
 }
 
-
-def load_env_file(env_path: Path = Path(".env")) -> None:
-    """Load non-empty KEY=VALUE pairs from a local .env file without overriding shell env."""
-    if not env_path.is_file():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[len("export ") :].strip()
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and value:
-            os.environ.setdefault(key, value)
+_report_to_dict = report_to_dict
 
 
 def _parse_decimal(raw: str) -> Decimal:
@@ -147,48 +131,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Pokaż zapytania wysłane do SearXNG oraz odrzucone linki",
     )
     return parser
-
-
-def _report_to_dict(report: SearchReport) -> dict:
-    return {
-        "query": {
-            "product_name": report.query.product_name,
-            "base_store": report.query.base_store,
-            "base_price": str(report.query.base_price),
-            "base_currency": report.query.base_currency,
-            "product_code": report.query.product_code,
-        },
-        "provider": report.provider,
-        "queries_sent": report.queries_sent,
-        "unresponsive_engines": [
-            {"engine": engine, "reason": reason}
-            for engine, reason in report.unresponsive_engines
-        ],
-        "counteroffers": [
-            {
-                "domain": item.offer.domain,
-                "title": item.offer.title,
-                "price": str(item.offer.price),
-                "currency": item.offer.currency,
-                "price_pln": str(item.offer.price_pln),
-                "price_diff_pln": str(item.price_diff_pln),
-                "price_ratio": item.price_ratio,
-                "availability": item.offer.availability.value,
-                "match_score": item.match_score,
-                "code_matched": item.code_matched,
-                "source": item.offer.source,
-                "is_promotional": item.offer.is_promotional,
-                "promo_price": str(item.offer.promo_price) if item.offer.promo_price else None,
-                "hybrid_marketplace_warning": item.offer.hybrid_marketplace_warning,
-                "url": item.offer.url,
-            }
-            for item in report.counteroffers
-        ],
-        "rejected": [
-            {"domain": r.domain, "reason": r.reason, "url": r.url}
-            for r in report.rejected
-        ],
-    }
 
 
 def _render_report(report: SearchReport, verbose: bool, console: Console) -> None:

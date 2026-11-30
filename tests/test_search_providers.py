@@ -7,8 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from counteroffer.cli import load_env_file
-from counteroffer.models import CounterofferQuery, ExtractedOffer, SearchHit
+from counteroffer.domain.models import CounterofferQuery, ExtractedOffer, SearchHit
 from counteroffer.search import (
     BraveSearchClient,
     SearchError,
@@ -18,7 +17,7 @@ from counteroffer.search import (
     create_search_client,
     resolve_provider_name,
 )
-from counteroffer.service import find_counteroffers
+from counteroffer.service import find_counteroffers, load_env_file
 
 
 def test_resolve_provider_auto_prefers_serper_then_brave_then_searxng(monkeypatch) -> None:
