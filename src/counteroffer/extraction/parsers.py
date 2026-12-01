@@ -6,10 +6,21 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from unidecode import unidecode
+
 from ..domain.models import Availability
 
 _PRICE_NUMBER_RE = re.compile(r"[-+]?\d[\d\s\xa0.,]*\d|\d")
 _HIDDEN_STYLE_RE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_TITLE_SPLIT_RE = re.compile(r"\s+(?:\||—|–|-|::|•)\s+")
+_TITLE_BOILERPLATE_RE = re.compile(
+    r"\b("
+    r"sklep(?:\s+internetowy|\s+online)?|oficjalny\s+sklep|kup\s+teraz|sprawd[źz]\s+cen[ęe]|"
+    r"najnizsz[ae]\s+cen[ay]|najni[żz]sz[ae]\s+cen[ay]|darmowa\s+dostawa|raty\s+0%|"
+    r"opinie|dane\s+techniczne|specyfikacja|cena"
+    r")\b",
+    re.I,
+)
 
 _IGNORED_CONTAINER_CLASSES: frozenset[str] = frozenset(
     {
@@ -118,3 +129,57 @@ def is_ignored_or_hidden(tag: Any) -> bool:
             return True
         cur = getattr(cur, "parent", None)
     return False
+
+
+def _compact_alnum(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", unidecode(text).lower())
+
+
+def _is_store_or_seo_segment(segment: str, domain: str, site_name: str | None) -> bool:
+    """Return True if a title segment looks like a store name, domain, or SEO suffix."""
+    cleaned = segment.strip()
+    if not cleaned:
+        return True
+    compact = _compact_alnum(cleaned)
+    if not compact:
+        return True
+
+    if domain:
+        norm_domain = domain.lower().removeprefix("www.")
+        domain_label = norm_domain.split(".")[0]
+        if compact == _compact_alnum(norm_domain) or (
+            len(domain_label) >= 3 and _compact_alnum(domain_label) in compact and len(cleaned) <= 45
+        ):
+            return True
+
+    if site_name:
+        compact_site = _compact_alnum(site_name)
+        if compact_site and (compact == compact_site or (len(compact_site) >= 3 and compact_site in compact and len(cleaned) <= 45)):
+            return True
+
+    return bool(_TITLE_BOILERPLATE_RE.search(cleaned))
+
+
+def clean_product_title(title: str, domain: str = "", site_name: str | None = None) -> str:
+    """Strip store-name suffixes and SEO boilerplate from extracted page titles."""
+    collapsed = re.sub(r"\s+", " ", title or "").strip()
+    if not collapsed:
+        return ""
+
+    parts = _TITLE_SPLIT_RE.split(collapsed)
+    if len(parts) <= 1:
+        return collapsed
+
+    seps = _TITLE_SPLIT_RE.findall(collapsed)
+    start = 0
+    end = len(parts)
+
+    while end - start > 1 and _is_store_or_seo_segment(parts[end - 1], domain, site_name):
+        end -= 1
+    while end - start > 1 and _is_store_or_seo_segment(parts[start], domain, site_name):
+        start += 1
+
+    result = parts[start]
+    for idx in range(start + 1, end):
+        result += seps[idx - 1] + parts[idx]
+    return result.strip()

@@ -6,7 +6,13 @@ from unittest.mock import MagicMock, patch
 from curl_cffi import requests as curl_requests
 
 from counteroffer.domain.models import Availability, SearchHit
-from counteroffer.extraction import extract_offer_from_html, fetch_and_extract, parse_price
+from counteroffer.extraction import (
+    clean_product_title,
+    extract_offer_from_html,
+    extract_partial_from_html,
+    fetch_and_extract,
+    parse_price,
+)
 
 
 def test_parse_price_handles_polish_and_english_formats() -> None:
@@ -355,3 +361,58 @@ def test_extract_from_mediamarkt_html_selectors_and_buyaction_jsonld() -> None:
     assert offer.currency == "PLN"
     assert offer.sku == "1278283"
     assert offer.availability == Availability.OUT_OF_STOCK
+
+
+def test_clean_product_title_strips_store_suffixes_and_preserves_specs() -> None:
+    assert (
+        clean_product_title(
+            "WD Red Plus 4TB - 5400obr. 128MB | Sklep internetowy x-kom.pl",
+            domain="x-kom.pl",
+            site_name="x-kom.pl",
+        )
+        == "WD Red Plus 4TB - 5400obr. 128MB"
+    )
+    assert (
+        clean_product_title(
+            "Czujnik DHT22 AM2302 - Botland.com.pl - Najniższe ceny",
+            domain="botland.com.pl",
+        )
+        == "Czujnik DHT22 AM2302"
+    )
+
+
+def test_extract_sku_from_microdata_and_meta_and_partial_without_price() -> None:
+    html = """
+    <html><head>
+      <meta property="og:site_name" content="Sklep Testowy" />
+      <meta property="og:title" content="Oscyloskop Rigol DS1054Z | Sklep Testowy" />
+      <meta name="mpn" content="DS1054Z" />
+    </head><body>
+      <h1>Oscyloskop Rigol DS1054Z</h1>
+    </body></html>
+    """
+    assert extract_offer_from_html("https://sklep.pl/rigol", "sklep.pl", html) is None
+    name, sku, avail = extract_partial_from_html("sklep.pl", html)
+    assert name == "Oscyloskop Rigol DS1054Z"
+    assert sku == "DS1054Z"
+    assert avail == Availability.UNKNOWN
+
+    unavailable_no_price = """
+    <html><head><title>Oscyloskop Rigol DS1054Z</title></head>
+    <body><div class="buy-box"><p>Brak w magazynie</p></div></body></html>
+    """
+    _, _, avail_oos = extract_partial_from_html("sklep.pl", unavailable_no_price)
+    assert avail_oos == Availability.OUT_OF_STOCK
+
+    micro_html = """
+    <html><body>
+      <div itemscope itemtype="http://schema.org/Product">
+        <span itemprop="name">Czujnik DHT22</span>
+        <meta itemprop="sku" content="DHT22-PRO" />
+        <span itemprop="price" content="35.00">35,00 zł</span>
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://sklep.pl/dht22", "sklep.pl", micro_html)
+    assert offer is not None
+    assert offer.sku == "DHT22-PRO"

@@ -103,6 +103,59 @@
     }
     button[type="submit"]:hover { background: var(--accent-hover); }
     button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
+    .secondary-btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .secondary-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .secondary-btn:disabled { opacity: 0.6; cursor: wait; }
+    .url-box {
+      padding-bottom: 16px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .url-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .url-row input { flex: 1; }
+    @media (max-width: 640px) {
+      .url-row { flex-direction: column; align-items: stretch; }
+    }
+    .alert-info { background: rgba(56, 189, 248, 0.12); border-color: var(--accent); }
+    .code-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 5px 9px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px dashed var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .code-hint strong { color: var(--text); word-break: break-all; }
+    .inline-btn {
+      padding: 2px 8px;
+      font-size: 0.78rem;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--accent);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .inline-btn:hover { border-color: var(--accent); }
     .status { color: var(--muted); font-size: 0.9rem; }
     .alert {
       padding: 12px 14px;
@@ -166,6 +219,15 @@
     </header>
 
     <form id="search-form" class="card">
+      <div class="url-box">
+        <label for="base_url">Link do artykułu bazowego (opcjonalnie — uzupełni pola poniżej, albo wpisz dane ręcznie)</label>
+        <div class="url-row">
+          <input id="base_url" name="base_url" type="url" placeholder="np. https://botland.com.pl/czujniki/1588-czujnik-dht22.html" />
+          <button id="fetch-base-btn" type="button" class="secondary-btn">Pobierz dane</button>
+        </div>
+        <div id="base-url-feedback" class="alert hidden" style="margin-top: 10px; margin-bottom: 0;"></div>
+      </div>
+
       <div class="grid">
         <div class="field-wide">
           <label for="product_name">Nazwa przedmiotu</label>
@@ -174,6 +236,10 @@
         <div>
           <label for="product_code">Kod producenta / MPN / EAN (opcjonalnie)</label>
           <input id="product_code" name="product_code" placeholder="np. WD40EFPX" />
+          <div id="detected-code-hint" class="code-hint hidden">
+            <span>Wykryty kod: <strong id="detected-code-value"></strong></span>
+            <button id="use-detected-code-btn" type="button" class="inline-btn">Wpisz</button>
+          </div>
         </div>
         <div>
           <label for="base_store">Sklep bazowy (domena lub URL)</label>
@@ -190,6 +256,7 @@
             <option value="EUR">EUR</option>
             <option value="USD">USD</option>
             <option value="GBP">GBP</option>
+            <option value="CZK">CZK</option>
           </select>
         </div>
         <div>
@@ -254,6 +321,18 @@
 
   <script>
     const form = document.getElementById("search-form");
+    const baseUrlInput = document.getElementById("base_url");
+    const fetchBaseBtn = document.getElementById("fetch-base-btn");
+    const baseUrlFeedback = document.getElementById("base-url-feedback");
+    const productNameInput = document.getElementById("product_name");
+    const productCodeInput = document.getElementById("product_code");
+    const detectedCodeHint = document.getElementById("detected-code-hint");
+    const detectedCodeValue = document.getElementById("detected-code-value");
+    const useDetectedCodeBtn = document.getElementById("use-detected-code-btn");
+    const baseStoreInput = document.getElementById("base_store");
+    const basePriceInput = document.getElementById("base_price");
+    const baseCurrencySelect = document.getElementById("base_currency");
+    const strictNoHybridInput = document.getElementById("strict_no_hybrid");
     const submitBtn = document.getElementById("submit-btn");
     const statusEl = document.getElementById("status");
     const errorBox = document.getElementById("error-box");
@@ -284,6 +363,138 @@
       return td;
     }
 
+    function setBaseUrlFeedback(message, kind) {
+      if (!message) {
+        baseUrlFeedback.className = "alert hidden";
+        baseUrlFeedback.textContent = "";
+        return;
+      }
+      baseUrlFeedback.className = `alert alert-${kind}`;
+      baseUrlFeedback.textContent = message;
+    }
+
+    function syncRequiredFields() {
+      const manualRequired = baseUrlInput.value.trim() === "";
+      productNameInput.required = manualRequired;
+      baseStoreInput.required = manualRequired;
+      basePriceInput.required = manualRequired;
+    }
+
+    function setDetectedCodeHint(code) {
+      if (!code) {
+        detectedCodeHint.classList.add("hidden");
+        detectedCodeValue.textContent = "";
+        return;
+      }
+      detectedCodeValue.textContent = code;
+      detectedCodeHint.classList.remove("hidden");
+    }
+
+    useDetectedCodeBtn.addEventListener("click", () => {
+      const code = detectedCodeValue.textContent.trim();
+      if (code) {
+        productCodeInput.value = code;
+        productCodeInput.focus();
+      }
+    });
+
+    baseUrlInput.addEventListener("input", () => {
+      syncRequiredFields();
+      if (!baseUrlInput.value.trim()) {
+        setBaseUrlFeedback("", "info");
+        setDetectedCodeHint("");
+      }
+    });
+
+    baseUrlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        fetchBaseFromUrl();
+      }
+    });
+
+    async function fetchBaseFromUrl() {
+      const rawUrl = baseUrlInput.value.trim();
+      if (!rawUrl) {
+        setBaseUrlFeedback("Wklej najpierw link do oferty bazowej.", "err");
+        baseUrlInput.focus();
+        return false;
+      }
+
+      errorBox.classList.add("hidden");
+      setBaseUrlFeedback("", "info");
+      setDetectedCodeHint("");
+      fetchBaseBtn.disabled = true;
+      submitBtn.disabled = true;
+      statusEl.textContent = "Pobieranie danych z linku bazowego...";
+
+      try {
+        const res = await fetch("/api/extract-base", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: rawUrl,
+            allow_hybrid_marketplaces: !strictNoHybridInput.checked,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setBaseUrlFeedback(data.detail || `Błąd HTTP ${res.status}`, "err");
+          statusEl.textContent = "";
+          return false;
+        }
+
+        if (data.url) baseUrlInput.value = data.url;
+        baseStoreInput.value = data.base_store || "";
+        productNameInput.value = data.product_name || "";
+        basePriceInput.value = data.base_price || "";
+        setDetectedCodeHint(data.product_code || "");
+        if (data.base_currency) {
+          const hasOption = Array.from(baseCurrencySelect.options).some(
+            (opt) => opt.value === data.base_currency
+          );
+          if (hasOption) baseCurrencySelect.value = data.base_currency;
+        }
+        syncRequiredFields();
+
+        const messages = [];
+        if (data.warnings && data.warnings.length > 0) {
+          messages.push(...data.warnings);
+        }
+        if (data.error) {
+          messages.push(data.error);
+          setBaseUrlFeedback(messages.join(" "), "warn");
+          statusEl.textContent = "Uzupełnij brakujące pola ręcznie.";
+          if (!productNameInput.value.trim()) {
+            productNameInput.focus();
+          } else if (!basePriceInput.value.trim()) {
+            basePriceInput.focus();
+          }
+          return false;
+        }
+
+        if (messages.length > 0) {
+          setBaseUrlFeedback(messages.join(" "), "warn");
+        } else {
+          setBaseUrlFeedback(
+            "Dane produktu zostały pobrane. Sprawdź je poniżej i kliknij „Szukaj kontrofert”.",
+            "info"
+          );
+        }
+        statusEl.textContent = "";
+        return true;
+      } catch (err) {
+        setBaseUrlFeedback(err.message || "Nie udało się pobrać danych z linku.", "err");
+        statusEl.textContent = "";
+        return false;
+      } finally {
+        fetchBaseBtn.disabled = false;
+        submitBtn.disabled = false;
+      }
+    }
+
+    fetchBaseBtn.addEventListener("click", fetchBaseFromUrl);
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       errorBox.classList.add("hidden");
@@ -293,22 +504,35 @@
       clearEl(resultsBody);
       clearEl(rejectedList);
 
-      const rawPrice = document.getElementById("base_price").value.trim().replace(",", ".");
+      const baseUrlVal = baseUrlInput.value.trim();
+      const missingManual =
+        !productNameInput.value.trim() ||
+        !baseStoreInput.value.trim() ||
+        !basePriceInput.value.trim();
+
+      if (baseUrlVal && missingManual) {
+        const fetchedOk = await fetchBaseFromUrl();
+        if (!fetchedOk) return;
+      }
+
+      const rawPrice = basePriceInput.value.trim().replace(",", ".");
       const payload = {
-        product_name: document.getElementById("product_name").value.trim(),
-        product_code: document.getElementById("product_code").value.trim() || null,
-        base_store: document.getElementById("base_store").value.trim(),
+        base_url: baseUrlVal || null,
+        product_name: productNameInput.value.trim(),
+        product_code: productCodeInput.value.trim() || null,
+        base_store: baseStoreInput.value.trim(),
         base_price: rawPrice,
-        base_currency: document.getElementById("base_currency").value,
+        base_currency: baseCurrencySelect.value,
         provider: document.getElementById("provider").value,
         max_results: Number(document.getElementById("max_results").value || 15),
         include_unavailable: document.getElementById("include_unavailable").checked,
-        allow_hybrid_marketplaces: !document.getElementById("strict_no_hybrid").checked,
+        allow_hybrid_marketplaces: !strictNoHybridInput.checked,
         allow_used: document.getElementById("allow_used").checked,
         use_cache: document.getElementById("use_cache").checked,
       };
 
       submitBtn.disabled = true;
+      fetchBaseBtn.disabled = true;
       statusEl.textContent = "Wyszukiwanie i pobieranie stron sklepów...";
 
       try {
@@ -322,9 +546,16 @@
           throw new Error(data.detail || `Błąd HTTP ${res.status}`);
         }
 
+        const warnParts = [];
+        if (data.warnings && data.warnings.length > 0) {
+          warnParts.push(...data.warnings);
+        }
         if (data.unresponsive_engines && data.unresponsive_engines.length > 0) {
           const engines = data.unresponsive_engines.map((x) => `${x.engine} (${x.reason})`).join(", ");
-          warningsBox.textContent = `Uwaga — niedziałające silniki: ${engines}`;
+          warnParts.push(`Uwaga — niedziałające silniki: ${engines}`);
+        }
+        if (warnParts.length > 0) {
+          warningsBox.textContent = warnParts.join(" | ");
           warningsBox.classList.remove("hidden");
         }
 
@@ -451,6 +682,7 @@
         statusEl.textContent = "";
       } finally {
         submitBtn.disabled = false;
+        fetchBaseBtn.disabled = false;
       }
     });
   </script>

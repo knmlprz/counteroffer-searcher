@@ -11,9 +11,14 @@ from decimal import Decimal, InvalidOperation
 from rich.console import Console
 from rich.table import Table
 
-from .domain.models import Availability, CounterofferQuery, SearchReport
+from .domain.models import Availability, SearchReport
 from .search import DEFAULT_ENGINES, SearchError
-from .service import find_counteroffers, load_env_file, report_to_dict
+from .service import (
+    find_counteroffers,
+    load_env_file,
+    report_to_dict,
+    resolve_query_from_inputs,
+)
 
 _AVAILABILITY_LABELS: dict[Availability, str] = {
     Availability.IN_STOCK: "[green]dostępny[/green]",
@@ -41,22 +46,35 @@ def build_parser() -> argparse.ArgumentParser:
         prog="counteroffer",
         description="Wyszukiwarka kontrofert (>= cena bazowa) dla kół naukowych (SearXNG).",
     )
-    parser.add_argument("product", help="Nazwa przedmiotu, np. 'Czujnik DHT22'")
+    parser.add_argument(
+        "product",
+        nargs="?",
+        default=None,
+        help="Nazwa przedmiotu, np. 'Czujnik DHT22' (opcjonalna przy użyciu --url)",
+    )
+    parser.add_argument(
+        "--url",
+        dest="base_url",
+        default=None,
+        help="Link do artykułu w sklepie bazowym (automatycznie pobiera nazwę, sklep, cenę i kod)",
+    )
     parser.add_argument(
         "--base-store",
-        required=True,
+        required=False,
+        default=None,
         help="Domena lub URL wybranego sklepu bazowego, np. botland.com.pl",
     )
     parser.add_argument(
         "--base-price",
-        required=True,
+        required=False,
+        default=None,
         type=_parse_decimal,
         help="Cena w sklepie bazowym (np. 19.90)",
     )
     parser.add_argument(
         "--currency",
-        default="PLN",
-        help="Waluta ceny bazowej (domyślnie PLN)",
+        default=None,
+        help="Waluta ceny bazowej (domyślnie pobrana z linku lub PLN)",
     )
     parser.add_argument(
         "--code",
@@ -140,6 +158,11 @@ def _render_report(report: SearchReport, verbose: bool, console: Console) -> Non
             console.print(f"  • {q}")
         console.print()
 
+    if report.warnings:
+        for warn in report.warnings:
+            console.print(f"[yellow]Uwaga:[/yellow] {warn}")
+        console.print()
+
     if report.unresponsive_engines and (verbose or not report.counteroffers):
         engines_msg = ", ".join(
             f"{engine} ({reason})" for engine, reason in report.unresponsive_engines
@@ -209,17 +232,25 @@ def main(argv: list[str] | None = None) -> int:
     console = Console()
     err_console = Console(stderr=True)
 
-    query = CounterofferQuery(
-        product_name=args.product,
-        base_store=args.base_store,
-        base_price=args.base_price,
-        base_currency=args.currency.upper(),
-        product_code=args.product_code,
-        max_candidates=args.max_results,
-        include_unavailable=args.include_unavailable,
-        allow_hybrid_marketplaces=not args.strict_no_hybrid,
-        allow_used=args.allow_used,
-    )
+    if not args.base_url and (not args.product or not args.base_store or args.base_price is None):
+        parser.error("Podaj nazwę produktu, --base-store i --base-price albo użyj --url.")
+
+    try:
+        query, warnings = resolve_query_from_inputs(
+            base_url=args.base_url,
+            product_name=args.product,
+            base_store=args.base_store,
+            base_price=args.base_price,
+            base_currency=args.currency,
+            product_code=args.product_code,
+            max_candidates=args.max_results,
+            include_unavailable=args.include_unavailable,
+            allow_hybrid_marketplaces=not args.strict_no_hybrid,
+            allow_used=args.allow_used,
+        )
+    except ValueError as exc:
+        err_console.print(f"[red]Błąd:[/red] {exc}")
+        return 1
 
     engines = tuple(e.strip() for e in args.engines.split(",") if e.strip())
 
@@ -235,6 +266,9 @@ def main(argv: list[str] | None = None) -> int:
     except SearchError as exc:
         err_console.print(f"[red]Błąd:[/red] {exc}")
         return 1
+
+    if warnings:
+        report.warnings = [*warnings, *report.warnings]
 
     if args.as_json:
         print(json.dumps(_report_to_dict(report), ensure_ascii=False, indent=2))

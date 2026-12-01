@@ -25,10 +25,27 @@ class CounterofferQuery:
     base_price: Decimal
     base_currency: str = "PLN"
     product_code: str | None = None
+    base_url: str | None = None
     max_candidates: int = 15
     include_unavailable: bool = False
     allow_hybrid_marketplaces: bool = True
     allow_used: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class BaseProductExtraction:
+    """Result of extracting base product parameters from a user-supplied offer URL."""
+
+    url: str
+    base_store: str
+    product_name: str | None = None
+    base_price: Decimal | None = None
+    base_currency: str = "PLN"
+    product_code: str | None = None
+    availability: Availability = Availability.UNKNOWN
+    hybrid_marketplace_warning: bool = False
+    warnings: list[str] = field(default_factory=list)
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,3 +109,4 @@ class SearchReport:
     counteroffers: list[RankedCounteroffer] = field(default_factory=list)
     rejected: list[RejectedCandidate] = field(default_factory=list)
     unresponsive_engines: list[tuple[str, str]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)

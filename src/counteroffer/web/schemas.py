@@ -5,16 +5,47 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class BaseExtractRequest(BaseModel):
+    """Request payload for extracting base product details from a store URL."""
+
+    url: str = Field(..., min_length=1, max_length=2000)
+    allow_hybrid_marketplaces: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def _strip_url(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Pole nie może być puste.")
+        return cleaned
+
+
+class BaseExtractResponse(BaseModel):
+    """Extracted base product metadata (partial or complete) for form autofill."""
+
+    url: str
+    base_store: str
+    product_name: str | None = None
+    base_price: str | None = None
+    base_currency: str = "PLN"
+    product_code: str | None = None
+    availability: str = "unknown"
+    hybrid_marketplace_warning: bool = False
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
 
 
 class CounterofferRequest(BaseModel):
     """Request payload for searching higher-priced counteroffers."""
 
-    product_name: str = Field(..., min_length=1, max_length=200)
-    base_store: str = Field(..., min_length=1, max_length=200)
-    base_price: Decimal = Field(..., gt=0)
-    base_currency: str = Field("PLN", min_length=3, max_length=3)
+    base_url: str | None = Field(None, max_length=2000)
+    product_name: str | None = Field(None, max_length=200)
+    base_store: str | None = Field(None, max_length=200)
+    base_price: Decimal | None = Field(None, gt=0)
+    base_currency: str | None = Field(None, min_length=3, max_length=3)
     product_code: str | None = Field(None, max_length=80)
     provider: Literal["auto", "searxng", "brave", "serper", "serper-shopping"] = "auto"
     max_results: int = Field(15, ge=1, le=50)
@@ -23,26 +54,27 @@ class CounterofferRequest(BaseModel):
     allow_used: bool = False
     use_cache: bool = True
 
-    @field_validator("product_name", "base_store", "base_currency")
-    @classmethod
-    def _strip_required(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Pole nie może być puste.")
-        return cleaned
-
-    @field_validator("base_currency")
-    @classmethod
-    def _upper_currency(cls, value: str) -> str:
-        return value.upper()
-
-    @field_validator("product_code")
+    @field_validator("base_url", "product_name", "base_store", "base_currency", "product_code")
     @classmethod
     def _strip_optional(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("base_currency")
+    @classmethod
+    def _upper_currency(cls, value: str | None) -> str | None:
+        return value.upper() if value is not None else None
+
+    @model_validator(mode="after")
+    def _require_manual_fields_without_url(self) -> "CounterofferRequest":
+        if not self.base_url:
+            if not self.product_name or not self.base_store or self.base_price is None:
+                raise ValueError(
+                    "Podaj nazwę przedmiotu, sklep bazowy i cenę bazową albo wklej link bazowy."
+                )
+        return self
 
 
 class QuerySummaryResponse(BaseModel):
@@ -51,6 +83,7 @@ class QuerySummaryResponse(BaseModel):
     base_price: str
     base_currency: str
     product_code: str | None
+    base_url: str | None = None
 
 
 class UnresponsiveEngineResponse(BaseModel):
@@ -86,6 +119,7 @@ class SearchReportResponse(BaseModel):
     query: QuerySummaryResponse
     provider: str
     queries_sent: list[str]
+    warnings: list[str] = Field(default_factory=list)
     unresponsive_engines: list[UnresponsiveEngineResponse]
     counteroffers: list[CounterofferItemResponse]
     rejected: list[RejectedCandidateResponse]

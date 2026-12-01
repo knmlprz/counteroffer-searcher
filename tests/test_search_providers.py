@@ -171,8 +171,8 @@ def test_load_env_file_sets_non_empty_values_without_overwriting_shell(
 
 
 def test_serper_shopping_client_extracts_offers_and_filters_merchants() -> None:
-    resp = MagicMock(status_code=200)
-    resp.json.return_value = {
+    shopping_resp = MagicMock(status_code=200)
+    shopping_resp.json.return_value = {
         "shopping": [
             {
                 "title": "Monitor AOC 25G42E",
@@ -200,8 +200,17 @@ def test_serper_shopping_client_extracts_offers_and_filters_merchants() -> None:
             },
         ]
     }
+    organic_resp = MagicMock(status_code=200)
+    organic_resp.json.return_value = {
+        "organic": [
+            {
+                "title": "Monitor AOC 25G42E 24.5 cala",
+                "link": "https://www.euro.com.pl/monitory-led-i-lcd/aoc-25g42e.bhtml",
+            }
+        ]
+    }
     session = MagicMock()
-    session.post.return_value = resp
+    session.post.side_effect = [shopping_resp, organic_resp, shopping_resp, organic_resp]
 
     client = SerperShoppingClient(api_key="test-serper-key", session=session)
     query = CounterofferQuery(
@@ -213,8 +222,9 @@ def test_serper_shopping_client_extracts_offers_and_filters_merchants() -> None:
     queries_sent, hits, rejected, _ = client.gather_hits(query)
 
     assert queries_sent == ["monitor AOC 25G42E", "25G42E"]
-    assert [h.domain for h in hits] == ["mediaexpert.pl", "RTV EURO AGD"]
+    assert [h.domain for h in hits] == ["mediaexpert.pl", "euro.com.pl"]
     assert hits[0].url == "https://www.mediaexpert.pl/monitory/aoc-25g42e"
+    assert hits[1].url == "https://www.euro.com.pl/monitory-led-i-lcd/aoc-25g42e.bhtml"
     assert hits[0].offer is not None
     assert hits[0].offer.price == Decimal("449.00")
     assert hits[0].offer.hybrid_marketplace_warning is True
@@ -222,6 +232,71 @@ def test_serper_shopping_client_extracts_offers_and_filters_merchants() -> None:
     reasons = {r.domain: r.reason for r in rejected}
     assert reasons["allegro.pl"] == "wykluczony marketplace / agregator"
     assert reasons["x-kom.pl"] == "sklep bazowy"
+
+
+def test_serper_shopping_resolves_ibp_oshop_link_and_rejects_unresolved() -> None:
+    ibp_url = (
+        "https://www.google.com/search?ibp=oshop"
+        "&q=%C5%81adowarka+2-kan.+SkyRC+T200+2x100W+AC%2FDC+DUO+12A"
+        "&prds=localAnnotatedOfferId%3A1%2Ccatalogid%3A12154358179293124327"
+        "&gl=pl&udm=28&pvorigin=2"
+    )
+    shopping_resp = MagicMock(status_code=200)
+    shopping_resp.json.return_value = {
+        "shopping": [
+            {
+                "title": "Ładowarka 2-kan. SkyRC T200 2x100W AC/DC DUO 12A",
+                "source": "Tani Sklep",
+                "link": ibp_url + "&offer=cheap",
+                "price": "199,00 zł",
+            },
+            {
+                "title": "Ładowarka 2-kan. SkyRC T200 2x100W AC/DC DUO 12A",
+                "source": "Sklep RCForever",
+                "link": ibp_url,
+                "price": "349,00 zł",
+            },
+            {
+                "title": "Ładowarka 2-kan. SkyRC T200 2x100W AC/DC DUO 12A",
+                "source": "Tajemniczy Sklep",
+                "link": ibp_url + "&offer=unknown",
+                "price": "399,00 zł",
+            },
+        ]
+    }
+    organic_rcforever = MagicMock(status_code=200)
+    organic_rcforever.json.return_value = {
+        "organic": [
+            {
+                "title": "Ładowarka 2-kan. SkyRC T200 2x100W AC/DC DUO 12A - RCForever",
+                "link": "https://www.rcforever.pl/product-pol-123-Ladowarka-SkyRC-T200.html",
+            }
+        ]
+    }
+    organic_empty = MagicMock(status_code=200)
+    organic_empty.json.return_value = {"organic": []}
+
+    session = MagicMock()
+    session.post.side_effect = [shopping_resp, organic_rcforever, organic_empty]
+
+    client = SerperShoppingClient(api_key="test-serper-key", session=session)
+    query = CounterofferQuery(
+        product_name="Ładowarka 2-kan. SkyRC T200 2x100W AC/DC DUO 12A",
+        base_store="botland.com.pl",
+        base_price=Decimal("299.00"),
+    )
+    _, hits, rejected, _ = client.gather_hits(query)
+
+    # Cheaper item was filtered before calling organic resolution: 1 shopping + 2 organic calls.
+    assert session.post.call_count == 3
+    assert len(hits) == 1
+    assert hits[0].domain == "rcforever.pl"
+    assert hits[0].url == "https://www.rcforever.pl/product-pol-123-Ladowarka-SkyRC-T200.html"
+    assert hits[0].offer is not None and hits[0].offer.price == Decimal("349.00")
+
+    rejected_reasons = {r.domain: r.reason for r in rejected}
+    assert "cena jest niższa od bazowej" in rejected_reasons["Tani Sklep"]
+    assert "brak bezpośredniego adresu oferty sklepu" in rejected_reasons["Tajemniczy Sklep"]
 
 
 def test_find_counteroffers_enriches_serper_with_shopping_when_organic_finds_none(

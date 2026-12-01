@@ -12,7 +12,11 @@ from bs4 import BeautifulSoup
 from ..domain.models import Availability, ExtractedOffer
 from ..domain.stores import is_hybrid_marketplace, is_outlet_or_used_text
 from .parsers import is_ignored_or_hidden, normalize_currency, parse_price
-from .structured import extract_jsonld_product_metadata, fallback_title
+from .structured import (
+    extract_jsonld_product_metadata,
+    extract_product_code_from_soup,
+    fallback_title,
+)
 
 _OMNIBUS_RE = re.compile(
     r"(omnibus|pricehistory|najni[żz]sza\s+cena|z\s+(?:ostatnich\s+)?30\s+dni|30\s+dni\s+przed)",
@@ -103,6 +107,7 @@ def extract_from_html_selectors(soup: BeautifulSoup, url: str, domain: str) -> E
 
             jsonld_name, sku, jsonld_used = extract_jsonld_product_metadata(soup)
             title = jsonld_name or fallback_title(soup)
+            resolved_sku = sku or extract_product_code_from_soup(soup)
             currency = normalize_currency(None, str(raw_text))
             return ExtractedOffer(
                 url=url,
@@ -112,7 +117,7 @@ def extract_from_html_selectors(soup: BeautifulSoup, url: str, domain: str) -> E
                 currency=currency,
                 availability=Availability.UNKNOWN,
                 source="html-selector",
-                sku=sku,
+                sku=resolved_sku,
                 hybrid_marketplace_warning=is_hybrid_marketplace(domain),
                 is_used_or_outlet=jsonld_used or is_outlet_or_used_text(title),
             )

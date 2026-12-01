@@ -164,9 +164,11 @@ _HYBRID_STORE_NAMES: tuple[str, ...] = (
 
 def normalize_store_label(name_or_domain: str) -> str:
     """Normalize a store display name or domain to compact lowercase alphanumeric text."""
-    domain = extract_domain(name_or_domain) if "." in name_or_domain else name_or_domain
+    stripped = name_or_domain.strip()
+    is_domain_or_url = "://" in stripped or ("." in stripped and " " not in stripped)
+    domain = extract_domain(stripped) if is_domain_or_url else stripped
     base = domain.split(".")[0] if "." in domain else domain
-    return re.sub(r"[^a-z0-9]+", "", base.lower())
+    return re.sub(r"[^a-z0-9]+", "", unidecode(base).lower())
 
 
 def is_blocked_store_name(store_name: str) -> bool:
@@ -185,13 +187,35 @@ def is_hybrid_store_name(store_name: str) -> bool:
     return any(hybrid in normalized for hybrid in _HYBRID_STORE_NAMES)
 
 
+_GENERIC_STORE_TOKENS: frozenset[str] = frozenset(
+    {"sklep", "shop", "store", "online", "internetowy", "centrum", "hurtownia", "official", "oficjalny"}
+)
+
+
 def is_same_store_name(store_name: str, base_store: str) -> bool:
-    """Check whether a merchant display name matches the user's base store."""
+    """Check whether a merchant display name matches a store domain or label."""
     norm_merchant = normalize_store_label(store_name)
     norm_base = normalize_store_label(base_store)
     if not norm_merchant or not norm_base:
         return False
-    return norm_merchant == norm_base or norm_base in norm_merchant or norm_merchant in norm_base
+    if norm_merchant == norm_base:
+        return True
+    if min(len(norm_merchant), len(norm_base)) >= 3 and (
+        norm_base in norm_merchant or norm_merchant in norm_base
+    ):
+        return True
+
+    tokens_a = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", unidecode(store_name).lower())
+        if len(tok) >= 3 and tok not in _GENERIC_STORE_TOKENS
+    }
+    tokens_b = {
+        tok
+        for tok in re.findall(r"[a-z0-9]+", unidecode(base_store).lower())
+        if len(tok) >= 3 and tok not in _GENERIC_STORE_TOKENS
+    }
+    return any(tok in norm_base for tok in tokens_a) or any(tok in norm_merchant for tok in tokens_b)
 
 
 def is_same_store(candidate_domain: str, base_store: str) -> bool:

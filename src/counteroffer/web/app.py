@@ -13,8 +13,21 @@ from fastapi.responses import HTMLResponse
 
 from ..domain.models import CounterofferQuery
 from ..search import DEFAULT_ENGINES, SearchError, resolve_provider_name
-from ..service import find_counteroffers, load_env_file, report_to_dict
-from .schemas import CounterofferRequest, SearchReportResponse
+from ..service import (
+    BaseUrlValidationError,
+    base_product_to_dict,
+    extract_base_product_from_url,
+    find_counteroffers,
+    load_env_file,
+    report_to_dict,
+    resolve_query_from_inputs,
+)
+from .schemas import (
+    BaseExtractRequest,
+    BaseExtractResponse,
+    CounterofferRequest,
+    SearchReportResponse,
+)
 
 _INDEX_HTML_PATH = Path(__file__).with_name("templates") / "index.html"
 
@@ -50,6 +63,21 @@ async def index() -> HTMLResponse:
     return HTMLResponse(content=_INDEX_HTML_PATH.read_text(encoding="utf-8"))
 
 
+@app.post("/api/extract-base", response_model=BaseExtractResponse)
+async def extract_base_product(payload: BaseExtractRequest) -> dict:
+    """Fetch a base store URL and extract product metadata for form pre-filling."""
+    load_env_file()
+    try:
+        extracted = await asyncio.to_thread(
+            extract_base_product_from_url,
+            payload.url,
+            allow_hybrid_marketplaces=payload.allow_hybrid_marketplaces,
+        )
+    except (BaseUrlValidationError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return base_product_to_dict(extracted)
+
+
 @app.post("/api/counteroffers", response_model=SearchReportResponse)
 async def search_counteroffers(payload: CounterofferRequest) -> dict:
     """Run counteroffer discovery in a worker thread without blocking the event loop."""
@@ -66,19 +94,20 @@ async def search_counteroffers(payload: CounterofferRequest) -> dict:
         else DEFAULT_ENGINES
     )
 
-    query = CounterofferQuery(
-        product_name=payload.product_name,
-        base_store=payload.base_store,
-        base_price=payload.base_price,
-        base_currency=payload.base_currency,
-        product_code=payload.product_code,
-        max_candidates=payload.max_results,
-        include_unavailable=payload.include_unavailable,
-        allow_hybrid_marketplaces=payload.allow_hybrid_marketplaces,
-        allow_used=payload.allow_used,
-    )
-
     try:
+        query, warnings = await asyncio.to_thread(
+            resolve_query_from_inputs,
+            base_url=payload.base_url,
+            product_name=payload.product_name,
+            base_store=payload.base_store,
+            base_price=payload.base_price,
+            base_currency=payload.base_currency,
+            product_code=payload.product_code,
+            max_candidates=payload.max_results,
+            include_unavailable=payload.include_unavailable,
+            allow_hybrid_marketplaces=payload.allow_hybrid_marketplaces,
+            allow_used=payload.allow_used,
+        )
         report = await asyncio.to_thread(
             find_counteroffers,
             query=query,
@@ -92,6 +121,8 @@ async def search_counteroffers(payload: CounterofferRequest) -> dict:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    if warnings:
+        report.warnings = [*warnings, *report.warnings]
     return report_to_dict(report)
 
 
