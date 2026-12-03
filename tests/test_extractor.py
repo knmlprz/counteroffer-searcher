@@ -416,3 +416,96 @@ def test_extract_sku_from_microdata_and_meta_and_partial_without_price() -> None
     offer = extract_offer_from_html("https://sklep.pl/dht22", "sklep.pl", micro_html)
     assert offer is not None
     assert offer.sku == "DHT22-PRO"
+
+
+def test_kamami_prestashop_delivery_icon_and_miniature_oos_do_not_override_instock() -> None:
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        "name": "Arduino Uno R4 WiFi - ABX00087",
+        "sku": "1185670",
+        "offers": {
+          "@type": "Offer",
+          "priceCurrency": "PLN",
+          "price": "118.99",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+      </script>
+    </head><body>
+      <div id="main" class="product-details">
+        <div class="product-actions">
+          <div class="delivery-prod">
+            <i class="material-icons product-unavailable">&#xe558;</i> 24h
+          </div>
+          <span id="product-availability" class="js-product-availability">
+            <i class="material-icons product-available">&#xe5ca;</i> Dostępny
+          </span>
+        </div>
+      </div>
+      <section class="products same-category-products">
+        <div class="owl-carousel">
+          <article class="product-miniature js-product-miniature">
+            <span class="regular-price">199,00 zł</span>
+            <div class="product-availability">
+              <p class="stock-available-counter"><i class="material-icons product-unavailable">&#xe14b;</i> Brak towaru</p>
+            </div>
+          </article>
+        </div>
+      </section>
+    </body></html>
+    """
+    offer = extract_offer_from_html(
+        "https://kamami.pl/arduino-oryginalne-plytki/1185670-arduino-uno-rev4-wifi.html",
+        "kamami.pl",
+        html,
+    )
+    assert offer is not None
+    assert offer.availability == Availability.IN_STOCK
+    assert offer.price == Decimal("118.99")
+    assert offer.is_promotional is False
+
+
+def test_prestashop_main_product_availability_unavailable_still_overrides_instock() -> None:
+    html_icon = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        "name": "Arduino Nano 33 BLE Sense Rev2",
+        "offers": {
+          "@type": "Offer",
+          "priceCurrency": "PLN",
+          "price": "269.00",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+      </script>
+    </head><body>
+      <div class="product-actions">
+        <span id="product-availability" class="js-product-availability">
+          <i class="material-icons product-unavailable">&#xe14b;</i> Oczekiwanie na dostawę
+        </span>
+      </div>
+    </body></html>
+    """
+    offer = extract_offer_from_html("https://kamami.pl/oos.html", "kamami.pl", html_icon)
+    assert offer is not None
+    assert offer.availability == Availability.OUT_OF_STOCK
+
+    html_box = """
+    <html><head>
+      <meta property="og:title" content="Czujnik" />
+      <meta property="product:price:amount" content="50.00" />
+      <meta property="product:availability" content="in stock" />
+    </head><body>
+      <div class="product-unavailable">Chwilowo brak</div>
+    </body></html>
+    """
+    offer_box = extract_offer_from_html("https://sklep.pl/czujnik", "sklep.pl", html_box)
+    assert offer_box is not None
+    assert offer_box.availability == Availability.OUT_OF_STOCK
