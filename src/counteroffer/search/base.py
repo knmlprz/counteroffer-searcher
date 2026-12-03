@@ -31,7 +31,8 @@ DEFAULT_ENGINES: tuple[str, ...] = (
 )
 DEFAULT_CACHE_PATH = Path(".cache/search_cache.sqlite3")
 DEFAULT_CACHE_TTL_SECONDS = 1800
-_MIN_PRIMARY_HITS = 5
+_MIN_PRIMARY_HITS = 10
+_QUERY_SEPARATOR_RE = re.compile(r"\s+(?:\||—|–|-|::|•)\s+")
 
 
 class SearchError(RuntimeError):
@@ -42,28 +43,35 @@ class SearxngError(SearchError):
     """Backwards-compatible alias for SearXNG-specific or general search errors."""
 
 
+def _normalize_query_name(name: str) -> str:
+    """Replace standalone title separators (' - ', ' | ') with spaces for cleaner search matching."""
+    cleaned = _QUERY_SEPARATOR_RE.sub(" ", name.strip())
+    return " ".join(cleaned.split())
+
+
 def build_queries(query: CounterofferQuery) -> list[str]:
-    """Build search queries quoting short model codes while deferring long numeric EANs to fallback."""
-    name = query.product_name.strip()
+    """Build complementary 'cena' and 'sklep' search queries with clean product naming."""
+    name = _normalize_query_name(query.product_name)
     code = query.product_code.strip() if query.product_code else ""
     if not code:
-        return [f"{name} cena"]
+        return [f"{name} cena", f"{name} sklep"]
 
     # Long numeric barcodes (EAN/GTIN) are often absent on major store pages; keep them for fallback.
     is_numeric_barcode = code.isdigit() and len(code) >= 8
     if is_numeric_barcode and code not in name:
-        return [f"{name} cena", f'"{code}" sklep']
+        return [f"{name} cena", f"{name} sklep", f'"{code}" sklep']
 
     pattern = re.compile(rf'(?<!")(?<!\w){re.escape(code)}(?!\w)(?!")', re.I)
     if pattern.search(name):
         primary_name = pattern.sub(f'"{code}"', name, count=1)
-        primary = f"{primary_name} cena"
+        queries = [f"{primary_name} cena", f"{primary_name} sklep", f'"{code}" sklep']
     elif f'"{code.lower()}"' in name.lower():
-        primary = f"{name} cena"
+        queries = [f"{name} cena", f"{name} sklep", f'"{code}" sklep']
     else:
-        primary = f'{name} "{code}" cena'
+        # Keep a clean name-only 'sklep' query so store-specific SKUs cannot hide cross-store matches.
+        queries = [f'{name} "{code}" cena', f"{name} sklep", f'"{code}" sklep']
 
-    return [primary, f'"{code}" sklep']
+    return list(dict.fromkeys(queries))
 
 
 class BaseSearchClient(ABC):

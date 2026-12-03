@@ -15,7 +15,11 @@ def test_build_queries_quotes_product_code_in_name_or_appends() -> None:
         base_price=Decimal("300.00"),
         product_code="25G42E",
     )
-    assert build_queries(q_in_name) == ['monitor AOC "25G42E" cena', '"25G42E" sklep']
+    assert build_queries(q_in_name) == [
+        'monitor AOC "25G42E" cena',
+        'monitor AOC "25G42E" sklep',
+        '"25G42E" sklep',
+    ]
 
     q_separate = CounterofferQuery(
         product_name="Czujnik DHT22",
@@ -23,22 +27,30 @@ def test_build_queries_quotes_product_code_in_name_or_appends() -> None:
         base_price=Decimal("19.90"),
         product_code="AM2302",
     )
-    assert build_queries(q_separate) == ['Czujnik DHT22 "AM2302" cena', '"AM2302" sklep']
+    assert build_queries(q_separate) == [
+        'Czujnik DHT22 "AM2302" cena',
+        "Czujnik DHT22 sklep",
+        '"AM2302" sklep',
+    ]
 
     q_no_code = CounterofferQuery(
         product_name="Czujnik DHT22",
         base_store="botland.com.pl",
         base_price=Decimal("19.90"),
     )
-    assert build_queries(q_no_code) == ["Czujnik DHT22 cena"]
+    assert build_queries(q_no_code) == ["Czujnik DHT22 cena", "Czujnik DHT22 sklep"]
 
     q_ean = CounterofferQuery(
-        product_name="monitor AOC 25G42E",
-        base_store="x-kom.pl",
-        base_price=Decimal("389.00"),
-        product_code="4038986642576",
+        product_name="Arduino Uno R4 WiFi - ABX00087",
+        base_store="kamami.pl",
+        base_price=Decimal("118.99"),
+        product_code="7630049204591",
     )
-    assert build_queries(q_ean) == ["monitor AOC 25G42E cena", '"4038986642576" sklep']
+    assert build_queries(q_ean) == [
+        "Arduino Uno R4 WiFi ABX00087 cena",
+        "Arduino Uno R4 WiFi ABX00087 sklep",
+        '"7630049204591" sklep',
+    ]
 
 
 def test_gather_hits_deduplicates_tracking_params_and_skips_fallback_when_enough_hits() -> None:
@@ -60,6 +72,11 @@ def test_gather_hits_deduplicates_tracking_params_and_skips_fallback_when_enough
             {"url": "https://shop3.pl/p/3", "title": "P3"},
             {"url": "https://shop4.pl/p/4", "title": "P4"},
             {"url": "https://shop5.pl/p/5", "title": "P5"},
+            {"url": "https://shop6.pl/p/6", "title": "P6"},
+            {"url": "https://shop7.pl/p/7", "title": "P7"},
+            {"url": "https://shop8.pl/p/8", "title": "P8"},
+            {"url": "https://shop9.pl/p/9", "title": "P9"},
+            {"url": "https://shop10.pl/p/10", "title": "P10"},
         ],
         "unresponsive_engines": [
             ["duckduckgo", "CAPTCHA"],
@@ -77,18 +94,12 @@ def test_gather_hits_deduplicates_tracking_params_and_skips_fallback_when_enough
     )
     queries_sent, hits, rejected, unresponsive = client.gather_hits(query)
 
-    # Fallback query must not be called because primary query already found 5 clean hits.
+    # Fallback queries must not be called because primary query already found 10 clean hits.
     assert len(queries_sent) == 1
     assert mock_session.get.call_count == 1
     called_params = mock_session.get.call_args.kwargs["params"]
     assert called_params["engines"] == ",".join(DEFAULT_ENGINES)
-    assert [h.url for h in hits] == [
-        "https://shop1.pl/p/1",
-        "https://shop2.pl/p/2",
-        "https://shop3.pl/p/3",
-        "https://shop4.pl/p/4",
-        "https://shop5.pl/p/5",
-    ]
+    assert [h.url for h in hits] == [f"https://shop{i}.pl/p/{i}" for i in range(1, 11)]
     assert unresponsive == [
         ("duckduckgo", "CAPTCHA"),
         ("google cse", "Suspended: too many requests"),
@@ -109,8 +120,13 @@ def test_gather_hits_runs_fallback_query_when_primary_yields_few_hits() -> None:
         "results": [{"url": "https://shop2.pl/p/2", "title": "P2"}],
         "unresponsive_engines": [],
     }
+    resp3 = MagicMock(status_code=200)
+    resp3.json.return_value = {
+        "results": [{"url": "https://shop3.pl/p/3", "title": "P3"}],
+        "unresponsive_engines": [],
+    }
     mock_session = MagicMock()
-    mock_session.get.side_effect = [resp1, resp2]
+    mock_session.get.side_effect = [resp1, resp2, resp3]
 
     client = SearxngClient(session=mock_session)
     query = CounterofferQuery(
@@ -121,8 +137,8 @@ def test_gather_hits_runs_fallback_query_when_primary_yields_few_hits() -> None:
     )
     queries_sent, hits, _, _ = client.gather_hits(query)
 
-    assert queries_sent == ['monitor AOC "25G42E" cena', '"25G42E" sklep']
-    assert [h.domain for h in hits] == ["shop1.pl", "shop2.pl"]
+    assert queries_sent == ['monitor AOC "25G42E" cena', 'monitor AOC "25G42E" sklep', '"25G42E" sklep']
+    assert [h.domain for h in hits] == ["shop1.pl", "shop2.pl", "shop3.pl"]
 
 
 def test_searxng_cache_hits_and_skips_transient_empty_failures(tmp_path: Path) -> None:

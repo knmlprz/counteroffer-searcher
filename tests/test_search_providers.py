@@ -119,7 +119,7 @@ def test_serper_client_posts_json_and_parses_organic_results() -> None:
     call_kwargs = session.post.call_args.kwargs
     assert call_kwargs["headers"]["X-API-KEY"] == "test-serper-key"
     assert call_kwargs["json"]["gl"] == "pl"
-    assert call_kwargs["json"]["num"] == 10
+    assert call_kwargs["json"]["num"] == 20
     assert '"' not in call_kwargs["json"]["q"]
     assert [h.url for h in hits] == ["https://www.morele.net/monitor-aoc-25g42e-12345/"]
     assert hits[0].engine == "serper"

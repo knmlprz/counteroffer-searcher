@@ -6,6 +6,7 @@ import json
 import re
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
@@ -50,19 +51,54 @@ def extract_site_name(soup: BeautifulSoup) -> str | None:
     return None
 
 
-def _pick_first_code(mapping: dict[str, Any]) -> str | None:
-    for key in ("mpn", "sku", "gtin13", "gtin14", "gtin12", "gtin8", "gtin", "productID"):
+_GTIN_KEYS: tuple[str, ...] = ("gtin13", "gtin14", "gtin12", "gtin8", "gtin")
+
+
+def _extract_url_product_id(url: str) -> str | None:
+    """Extract a leading numeric store product ID from PrestaShop/e-commerce slugs."""
+    if not url:
+        return None
+    segments = [seg for seg in urlparse(url).path.split("/") if seg]
+    if not segments:
+        return None
+    match = re.match(r"^(\d{3,10})-", segments[-1])
+    return match.group(1) if match else None
+
+
+def _is_store_internal_code(code: str, url: str) -> bool:
+    """Return True if code matches the store's own URL numeric ID (exact or PREFIX-ID)."""
+    url_id = _extract_url_product_id(url)
+    if not url_id:
+        return False
+    cleaned = code.strip()
+    if cleaned == url_id:
+        return True
+    return bool(re.match(rf"^[A-Z]{{2,5}}-0*{re.escape(url_id)}$", cleaned, re.I))
+
+
+def _pick_first_code(mapping: dict[str, Any], url: str = "") -> str | None:
+    gtin_code: str | None = None
+    for key in _GTIN_KEYS:
+        raw = mapping.get(key)
+        if raw is not None and str(raw).strip():
+            gtin_code = str(raw).strip()
+            break
+
+    for key in ("mpn", "sku", *_GTIN_KEYS, "productID"):
         raw = mapping.get(key)
         if raw is not None:
             cleaned = str(raw).strip()
-            if cleaned:
-                return cleaned
+            if not cleaned:
+                continue
+            if key in ("mpn", "sku") and gtin_code and _is_store_internal_code(cleaned, url):
+                return gtin_code
+            return cleaned
     return None
 
 
-def extract_product_code_from_soup(soup: BeautifulSoup) -> str | None:
+def extract_product_code_from_soup(soup: BeautifulSoup, url: str = "") -> str | None:
     """Extract MPN, SKU, or GTIN/EAN from JSON-LD, microdata, or product meta tags."""
-    _, jsonld_sku, _ = extract_jsonld_product_metadata(soup)
+    _, jsonld_sku, _ = extract_jsonld_product_metadata(soup, url=url)
     if jsonld_sku:
         return jsonld_sku
 
@@ -241,7 +277,10 @@ def _pick_best_offer(
     return min(candidates, key=lambda item: (1 if item[4] else 0, rank[item[2]], item[0]))
 
 
-def extract_jsonld_product_metadata(soup: BeautifulSoup) -> tuple[str | None, str | None, bool]:
+def extract_jsonld_product_metadata(
+    soup: BeautifulSoup,
+    url: str = "",
+) -> tuple[str | None, str | None, bool]:
     """Read Product name, SKU/MPN/GTIN, and used-condition flag from JSON-LD even without offers."""
     for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
         raw_json = script.string or script.get_text()
@@ -255,7 +294,7 @@ def extract_jsonld_product_metadata(soup: BeautifulSoup) -> tuple[str | None, st
             if not _is_type(node, "Product"):
                 continue
             name = str(node.get("name") or "").strip() or None
-            sku = _pick_first_code(node)
+            sku = _pick_first_code(node, url=url)
             is_used = _is_used_condition(node.get("itemCondition"))
             return name, sku, is_used
     return None, None, False
@@ -282,7 +321,7 @@ def extract_from_jsonld(soup: BeautifulSoup, url: str, domain: str) -> Extracted
 
             price, currency, availability, promo_price, is_used = best
             title = str(node.get("name") or "").strip() or fallback_title(soup)
-            sku = _pick_first_code(node) or extract_product_code_from_soup(soup)
+            sku = _pick_first_code(node, url=url) or extract_product_code_from_soup(soup, url=url)
             prod_used = (
                 is_used
                 or _is_used_condition(node.get("itemCondition"))
@@ -351,7 +390,7 @@ def extract_from_opengraph(soup: BeautifulSoup, url: str, domain: str) -> Extrac
         currency=currency,
         availability=availability,
         source="opengraph",
-        sku=extract_product_code_from_soup(soup),
+        sku=extract_product_code_from_soup(soup, url=url),
         hybrid_marketplace_warning=is_hybrid_marketplace(domain),
     )
 
@@ -390,6 +429,6 @@ def extract_from_microdata(soup: BeautifulSoup, url: str, domain: str) -> Extrac
         currency=normalize_currency(raw_currency, str(raw_price)),
         availability=parse_availability(raw_avail),
         source="microdata",
-        sku=extract_product_code_from_soup(soup),
+        sku=extract_product_code_from_soup(soup, url=url),
         hybrid_marketplace_warning=is_hybrid_marketplace(domain),
     )

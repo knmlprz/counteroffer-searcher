@@ -81,6 +81,19 @@ _ARTICLE_PATH_SEGMENTS: frozenset[str] = frozenset(
     }
 )
 
+_UTILITY_PATH_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "logowanie",
+        "login",
+        "authentication",
+        "rejestracja",
+        "register",
+        "koszyk",
+        "cart",
+        "checkout",
+    }
+)
+
 # Polish shops that operate their own store alongside third-party marketplace sellers.
 HYBRID_MARKETPLACE_DOMAINS: frozenset[str] = frozenset(
     {
@@ -260,8 +273,11 @@ def strip_tracking_params(url: str) -> str:
 
 
 def classify_non_product_url(url: str) -> str | None:
-    """Return a Polish rejection reason if URL looks like a category or article page."""
+    """Return a Polish rejection reason if URL looks like a category, article, utility, or PDF page."""
     parsed = urlparse(url.strip().lower())
+    if parsed.path.endswith(".pdf"):
+        return "dokument PDF"
+
     segments = [seg for seg in parsed.path.split("/") if seg]
     if not segments:
         return "strona główna sklepu"
@@ -271,6 +287,8 @@ def classify_non_product_url(url: str) -> str | None:
             return "strona kategorii / wyszukiwania"
         if seg in _ARTICLE_PATH_SEGMENTS:
             return "strona informacyjna / artykuł"
+        if seg in _UTILITY_PATH_SEGMENTS:
+            return "strona logowania / koszyka"
     return None
 
 

@@ -120,7 +120,7 @@ class _BaseSerperClient(BaseSearchClient):
         self,
         api_key: str | None = None,
         country: str = "pl",
-        num: int = 10,
+        num: int = 20,
         endpoint: str = SERPER_SEARCH_ENDPOINT,
         timeout: float = 10.0,
         session: requests.Session | None = None,
@@ -190,7 +190,7 @@ class SerperShoppingClient(_BaseSerperClient):
         self,
         api_key: str | None = None,
         country: str = "pl",
-        num: int = 10,
+        num: int = 20,
         endpoint: str = SERPER_SHOPPING_ENDPOINT,
         timeout: float = 10.0,
         session: requests.Session | None = None,
@@ -322,9 +322,11 @@ class SerperShoppingClient(_BaseSerperClient):
         """Query Google Shopping via Serper and return pre-extracted offers directly."""
         # Strip trailing 'cena'/'sklep' helper words for cleaner Google Shopping matching.
         raw_queries = build_queries(query)
-        shopping_queries = [
-            re.sub(r"\s+(cena|sklep)$", "", q, flags=re.I).strip() for q in raw_queries
-        ]
+        shopping_queries = list(
+            dict.fromkeys(
+                re.sub(r"\s+(cena|sklep)$", "", q, flags=re.I).strip() for q in raw_queries
+            )
+        )
         queries_sent: list[str] = []
         seen_keys: set[str] = set()
         hits: list[SearchHit] = []

@@ -509,3 +509,50 @@ def test_prestashop_main_product_availability_unavailable_still_overrides_instoc
     offer_box = extract_offer_from_html("https://sklep.pl/czujnik", "sklep.pl", html_box)
     assert offer_box is not None
     assert offer_box.availability == Availability.OUT_OF_STOCK
+
+
+def test_prefers_gtin_over_store_internal_url_id_sku_on_kamami_and_botland() -> None:
+    kamami_html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        "name": "Arduino Uno R4 WiFi - ABX00087",
+        "sku": "1185670",
+        "mpn": "1185670",
+        "gtin13": "7630049204591",
+        "offers": {"@type": "Offer", "price": "118.99", "priceCurrency": "PLN"}
+      }
+      </script>
+    </head><body></body></html>
+    """
+    offer_k = extract_offer_from_html(
+        "https://kamami.pl/arduino-oryginalne-plytki/1185670-arduino-uno-rev4-wifi-7630049204591.html",
+        "kamami.pl",
+        kamami_html,
+    )
+    assert offer_k is not None
+    assert offer_k.sku == "7630049204591"
+
+    botland_html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org/",
+        "@type": "Product",
+        "name": "Przewody połączeniowe żeńsko-męskie 20cm czarne - 10szt.",
+        "sku": "KAB-01020",
+        "gtin13": "5904422304430",
+        "offers": {"@type": "Offer", "price": "3.90", "priceCurrency": "PLN"}
+      }
+      </script>
+    </head><body></body></html>
+    """
+    offer_b = extract_offer_from_html(
+        "https://botland.com.pl/przewody/1020-przewody-polaczeniowe-5904422304430.html",
+        "botland.com.pl",
+        botland_html,
+    )
+    assert offer_b is not None
+    assert offer_b.sku == "5904422304430"

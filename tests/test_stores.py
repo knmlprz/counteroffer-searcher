@@ -55,6 +55,11 @@ def test_classify_non_product_urls_filters_categories_and_articles() -> None:
         == "strona informacyjna / artykuł"
     )
     assert classify_non_product_url("https://sklep.pl/") == "strona główna sklepu"
+    assert classify_non_product_url("https://sklep.led.com.pl/datasheet.pdf") == "dokument PDF"
+    assert (
+        classify_non_product_url("https://elektroweb.pl/pl/logowanie?back=https%3A%2F%2Felektroweb.pl")
+        == "strona logowania / koszyka"
+    )
 
 
 def test_classify_non_product_urls_keeps_real_product_pages() -> None:
