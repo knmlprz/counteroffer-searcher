@@ -33,8 +33,13 @@ def test_index_serves_html_form() -> None:
     assert "text/html" in resp.headers["content-type"]
     assert "/api/counteroffers" in resp.text
     assert "/api/extract-base" in resp.text
+    assert "/api/export/xlsx" in resp.text
     assert 'id="base_url"' in resp.text
     assert 'id="detected-code-hint"' in resp.text
+    assert 'id="listing-card"' in resp.text
+    assert 'id="default_quantity"' in resp.text
+    assert 'id="default_vat"' in resp.text
+    assert "counteroffer_listing_v1" in resp.text
 
 
 def test_post_counteroffers_returns_serialized_report() -> None:
@@ -324,3 +329,69 @@ def test_post_counteroffers_accepts_base_url_with_and_without_overrides() -> Non
                     json={"product_name": "Czujnik DHT22"},
                 )
                 assert missing_manual.status_code == 422
+
+
+def test_post_counteroffers_includes_base_price_pln_for_foreign_currency() -> None:
+    query = CounterofferQuery(
+        product_name="Czujnik DHT22",
+        base_store="tme.eu",
+        base_price=Decimal("10.00"),
+        base_currency="EUR",
+    )
+    report = SearchReport(query=query, provider="serper", queries_sent=["Czujnik DHT22 cena"])
+    with patch("counteroffer.web.app.find_counteroffers", return_value=report):
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/counteroffers",
+                json={
+                    "product_name": "Czujnik DHT22",
+                    "base_store": "tme.eu",
+                    "base_price": "10.00",
+                    "base_currency": "EUR",
+                },
+            )
+    assert resp.status_code == 200
+    assert resp.json()["query"]["base_price_pln"] == "43.00"
+
+
+def test_post_export_xlsx_streams_valid_workbook_and_validates_payload() -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    with TestClient(app) as client:
+        bad = client.post("/api/export/xlsx", json={"items": []})
+        assert bad.status_code == 422
+
+        resp = client.post(
+            "/api/export/xlsx",
+            json={
+                "filename": "zakup/../koło 2026!",
+                "items": [
+                    {
+                        "name": "Dysk WD Red Plus 4TB",
+                        "quantity": "2",
+                        "price_a": "999.00",
+                        "link_a": "https://x-kom.pl/dysk",
+                        "price_b": "1121.00",
+                        "link_b": "https://proshop.pl/dysk",
+                        "vat_percent": "23",
+                        "checked_at": "2026-12-03",
+                    }
+                ],
+            },
+        )
+
+    assert resp.status_code == 200
+    assert (
+        resp.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert 'attachment; filename="zakup_.._ko_o_2026.xlsx"' == resp.headers["content-disposition"]
+
+    wb = load_workbook(BytesIO(resp.content), data_only=False)
+    ws = wb.active
+    assert ws["A2"].value == "Dysk WD Red Plus 4TB"
+    assert ws["D2"].value == "=C2*B2"
+    assert ws["I2"].value == "=C2/(1+M2)"
+    assert ws["L3"].value == "=SUM(L2:L2)"

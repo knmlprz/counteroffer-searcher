@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from contextlib import asynccontextmanager
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 
 from ..domain.models import CounterofferQuery
+from ..export import ListingExportItem, build_listing_xlsx
 from ..search import DEFAULT_ENGINES, SearchError, resolve_provider_name
 from ..service import (
     BaseUrlValidationError,
@@ -26,6 +30,7 @@ from .schemas import (
     BaseExtractRequest,
     BaseExtractResponse,
     CounterofferRequest,
+    ExportXlsxRequest,
     SearchReportResponse,
 )
 
@@ -124,6 +129,39 @@ async def search_counteroffers(payload: CounterofferRequest) -> dict:
     if warnings:
         report.warnings = [*warnings, *report.warnings]
     return report_to_dict(report)
+
+
+def _sanitize_xlsx_filename(raw_name: str | None) -> str:
+    stem = (raw_name or f"rozeznanie-rynku-{date.today().isoformat()}").strip()
+    if stem.lower().endswith(".xlsx"):
+        stem = stem[:-5]
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+    return f"{safe or 'rozeznanie-rynku'}.xlsx"
+
+
+@app.post("/api/export/xlsx")
+async def export_listing_xlsx(payload: ExportXlsxRequest) -> Response:
+    """Generate and stream an Excel (.xlsx) listing from submitted items."""
+    export_items = [
+        ListingExportItem(
+            name=item.name,
+            quantity=item.quantity,
+            price_a=item.price_a,
+            link_a=item.link_a,
+            price_b=item.price_b,
+            link_b=item.link_b,
+            vat_rate=(item.vat_percent / Decimal("100")),
+            checked_at=item.checked_at,
+        )
+        for item in payload.items
+    ]
+    xlsx_bytes = build_listing_xlsx(export_items)
+    filename = _sanitize_xlsx_filename(payload.filename)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def run() -> None:

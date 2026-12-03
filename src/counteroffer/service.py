@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from curl_cffi import requests as curl_requests
 
-from .domain.matcher import evaluate_candidate, rank_counteroffers
+from .domain.matcher import evaluate_candidate, rank_counteroffers, to_pln
 from .domain.models import (
     Availability,
     BaseProductExtraction,
@@ -377,12 +377,14 @@ def base_product_to_dict(extracted: BaseProductExtraction) -> dict:
 
 def report_to_dict(report: SearchReport) -> dict:
     """Serialize a SearchReport into a JSON-compatible dictionary."""
+    base_price_pln = to_pln(report.query.base_price, report.query.base_currency)
     return {
         "query": {
             "product_name": report.query.product_name,
             "base_store": report.query.base_store,
             "base_price": str(report.query.base_price),
             "base_currency": report.query.base_currency,
+            "base_price_pln": str(base_price_pln) if base_price_pln is not None else None,
             "product_code": report.query.product_code,
             "base_url": report.query.base_url,
         },

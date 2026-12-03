@@ -91,7 +91,7 @@
       gap: 12px;
       margin-top: 16px;
     }
-    button[type="submit"] {
+    button[type="submit"], #export-xlsx-btn {
       background: var(--accent);
       color: #082f49;
       border: 0;
@@ -101,8 +101,8 @@
       font-size: 0.95rem;
       cursor: pointer;
     }
-    button[type="submit"]:hover { background: var(--accent-hover); }
-    button[type="submit"]:disabled { opacity: 0.6; cursor: wait; }
+    button[type="submit"]:hover, #export-xlsx-btn:hover { background: var(--accent-hover); }
+    button[type="submit"]:disabled, #export-xlsx-btn:disabled { opacity: 0.6; cursor: wait; }
     .secondary-btn {
       background: var(--surface-2);
       color: var(--text);
@@ -205,6 +205,58 @@
       cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); }
+    .add-btn {
+      margin-top: 6px;
+      margin-left: 6px;
+      padding: 3px 9px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--accent);
+      cursor: pointer;
+    }
+    .add-btn:hover { background: rgba(56, 189, 248, 0.25); }
+    .danger-btn {
+      background: transparent;
+      color: var(--err);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .danger-btn:hover { background: rgba(239, 68, 68, 0.12); }
+    .listing-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .listing-header h2 { margin: 0; font-size: 1.15rem; }
+    .listing-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .listing-actions input { width: auto; min-width: 210px; padding: 7px 10px; font-size: 0.88rem; }
+    .cell-input {
+      padding: 5px 7px;
+      font-size: 0.85rem;
+      border-radius: 6px;
+    }
+    .cell-input-num { width: 88px; text-align: right; }
+    .cell-input-vat { width: 64px; text-align: right; }
+    .cell-input-link { margin-top: 5px; font-size: 0.78rem; color: var(--muted); }
+    .tfoot-row td {
+      font-weight: 700;
+      border-top: 2px solid var(--border);
+      background: rgba(15, 23, 42, 0.45);
+    }
     details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
     .rejected-list { margin: 10px 0 0; padding-left: 18px; font-size: 0.86rem; color: var(--muted); }
     .rejected-list li { margin-bottom: 6px; }
@@ -273,6 +325,14 @@
           <label for="max_results">Limit kandydatów</label>
           <input id="max_results" name="max_results" type="number" min="1" max="50" value="15" />
         </div>
+        <div>
+          <label for="default_quantity">Liczba sztuk (do zestawienia)</label>
+          <input id="default_quantity" name="default_quantity" type="number" min="0.01" step="any" value="1" />
+        </div>
+        <div>
+          <label for="default_vat">Stawka VAT % (do zestawienia)</label>
+          <input id="default_vat" name="default_vat" type="number" min="0" max="100" step="1" value="23" />
+        </div>
       </div>
 
       <div class="options">
@@ -317,6 +377,42 @@
         <ul id="rejected-list" class="rejected-list"></ul>
       </details>
     </section>
+
+    <section id="listing-card" class="card hidden">
+      <div class="listing-header">
+        <div>
+          <h2 id="listing-title">Zestawienie do eksportu (0)</h2>
+          <div class="meta">Zapisywane automatycznie w przeglądarce. Kwoty w PLN (kursy walut obcych są orientacyjne — możesz je skorygować poniżej).</div>
+        </div>
+        <div class="listing-actions">
+          <input id="export-filename" type="text" placeholder="Nazwa pliku .xlsx (opcjonalnie)" />
+          <button id="export-xlsx-btn" type="button">Eksportuj do Excela (.xlsx)</button>
+          <button id="clear-listing-btn" type="button" class="secondary-btn">Wyczyść listę</button>
+        </div>
+      </div>
+      <div id="listing-error" class="alert alert-err hidden"></div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Nazwa</th>
+              <th class="num">Szt.</th>
+              <th class="num">Cena A / Link A</th>
+              <th class="num">Cena B / Link B</th>
+              <th class="num">VAT %</th>
+              <th class="num">Iloczyn A</th>
+              <th class="num">Iloczyn B</th>
+              <th class="num">Netto śr.</th>
+              <th class="num">Śr. netto iloczyn</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="listing-body"></tbody>
+          <tfoot id="listing-foot"></tfoot>
+        </table>
+      </div>
+    </section>
   </div>
 
   <script>
@@ -343,6 +439,19 @@
     const rejectedCard = document.getElementById("rejected-card");
     const rejectedSummary = document.getElementById("rejected-summary");
     const rejectedList = document.getElementById("rejected-list");
+    const defaultQtyInput = document.getElementById("default_quantity");
+    const defaultVatInput = document.getElementById("default_vat");
+    const listingCard = document.getElementById("listing-card");
+    const listingTitle = document.getElementById("listing-title");
+    const listingBody = document.getElementById("listing-body");
+    const listingFoot = document.getElementById("listing-foot");
+    const listingError = document.getElementById("listing-error");
+    const exportFilenameInput = document.getElementById("export-filename");
+    const exportXlsxBtn = document.getElementById("export-xlsx-btn");
+    const clearListingBtn = document.getElementById("clear-listing-btn");
+
+    const LISTING_STORAGE_KEY = "counteroffer_listing_v1";
+    let listingItems = loadListingFromStorage();
 
     const AVAILABILITY_MAP = {
       in_stock: ["dostępny", "badge-ok"],
@@ -644,10 +753,20 @@
               copyBtn.textContent = "Skopiowano!";
               setTimeout(() => { copyBtn.textContent = "Kopiuj do wniosku"; }, 1500);
             });
+            const addBtn = document.createElement("button");
+            addBtn.type = "button";
+            addBtn.className = "add-btn";
+            addBtn.textContent = "Dodaj do zestawienia";
+            addBtn.addEventListener("click", () => {
+              addToListing(data.query, item);
+              addBtn.textContent = "Dodano!";
+              setTimeout(() => { addBtn.textContent = "Dodaj do zestawienia"; }, 1400);
+            });
             offerTd.appendChild(titleDiv);
             offerTd.appendChild(link);
             offerTd.appendChild(document.createElement("br"));
             offerTd.appendChild(copyBtn);
+            offerTd.appendChild(addBtn);
             row.appendChild(offerTd);
 
             resultsBody.appendChild(row);
@@ -685,6 +804,337 @@
         fetchBaseBtn.disabled = false;
       }
     });
+
+    function loadListingFromStorage() {
+      try {
+        const raw = localStorage.getItem(LISTING_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveListingToStorage() {
+      try {
+        localStorage.setItem(LISTING_STORAGE_KEY, JSON.stringify(listingItems));
+      } catch {
+        // Ignore quota/storage errors in restricted browser modes.
+      }
+    }
+
+    function todayIsoDate() {
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function parseNum(val, fallback) {
+      const n = Number(String(val ?? "").replace(",", "."));
+      return Number.isFinite(n) ? n : fallback;
+    }
+
+    function formatPln(val) {
+      if (!Number.isFinite(val)) return "—";
+      return `${val.toFixed(2)} zł`;
+    }
+
+    function calcRowMetrics(item) {
+      const qty = parseNum(item.quantity, 0);
+      const priceA = parseNum(item.price_a, 0);
+      const priceB = parseNum(item.price_b, 0);
+      const vatPct = parseNum(item.vat_percent, 23);
+      const vatDiv = 1 + Math.max(vatPct, 0) / 100;
+      const prodA = priceA * qty;
+      const prodB = priceB * qty;
+      const netA = vatDiv > 0 ? priceA / vatDiv : 0;
+      const netB = vatDiv > 0 ? priceB / vatDiv : 0;
+      const netAvg = (netA + netB) / 2;
+      const netAvgProd = netAvg * qty;
+      return { prodA, prodB, netAvg, netAvgProd };
+    }
+
+    function addToListing(queryInfo, offerItem) {
+      const qty = Math.max(parseNum(defaultQtyInput.value, 1), 0.01);
+      const vatPct = Math.min(Math.max(parseNum(defaultVatInput.value, 23), 0), 100);
+      const priceA = queryInfo.base_price_pln || queryInfo.base_price;
+      const priceB = offerItem.price_pln || offerItem.price;
+      const linkA = queryInfo.base_url || queryInfo.base_store;
+
+      listingItems.push({
+        name: queryInfo.product_name,
+        quantity: String(qty),
+        price_a: String(priceA),
+        link_a: linkA,
+        price_b: String(priceB),
+        link_b: offerItem.url,
+        vat_percent: String(vatPct),
+        checked_at: todayIsoDate(),
+        currency_note_a: queryInfo.base_currency && queryInfo.base_currency !== "PLN"
+          ? `przeliczono z ${queryInfo.base_price} ${queryInfo.base_currency}`
+          : "",
+        currency_note_b: offerItem.currency && offerItem.currency !== "PLN"
+          ? `przeliczono z ${offerItem.price} ${offerItem.currency}`
+          : "",
+      });
+      saveListingToStorage();
+      renderListing();
+    }
+
+    function renderListingTotals() {
+      clearEl(listingFoot);
+      if (listingItems.length === 0) return;
+      let sumProdA = 0;
+      let sumProdB = 0;
+      let sumNetAvgProd = 0;
+      for (const item of listingItems) {
+        const m = calcRowMetrics(item);
+        sumProdA += m.prodA;
+        sumProdB += m.prodB;
+        sumNetAvgProd += m.netAvgProd;
+      }
+      const tr = document.createElement("tr");
+      tr.className = "tfoot-row";
+      const labelTd = document.createElement("td");
+      labelTd.colSpan = 6;
+      labelTd.textContent = "SUMA";
+      tr.appendChild(labelTd);
+      addTextCell(tr, formatPln(sumProdA), "num");
+      addTextCell(tr, formatPln(sumProdB), "num");
+      addTextCell(tr, "—", "num");
+      addTextCell(tr, formatPln(sumNetAvgProd), "num");
+      tr.appendChild(document.createElement("td"));
+      listingFoot.appendChild(tr);
+    }
+
+    function makeCellInput(value, type, cls, onUpdate) {
+      const inp = document.createElement("input");
+      inp.type = type;
+      inp.value = value ?? "";
+      inp.className = `cell-input ${cls || ""}`.trim();
+      if (type === "number") inp.step = "any";
+      inp.addEventListener("input", () => onUpdate(inp.value));
+      return inp;
+    }
+
+    function renderListing() {
+      clearEl(listingBody);
+      clearEl(listingFoot);
+      listingError.classList.add("hidden");
+      listingTitle.textContent = `Zestawienie do eksportu (${listingItems.length})`;
+
+      if (listingItems.length === 0) {
+        listingCard.classList.add("hidden");
+        return;
+      }
+      listingCard.classList.remove("hidden");
+
+      listingItems.forEach((item, idx) => {
+        const row = document.createElement("tr");
+        addTextCell(row, String(idx + 1), "num");
+
+        const prodATd = document.createElement("td");
+        prodATd.className = "num";
+        const prodBTd = document.createElement("td");
+        prodBTd.className = "num";
+        const netAvgTd = document.createElement("td");
+        netAvgTd.className = "num";
+        const netAvgProdTd = document.createElement("td");
+        netAvgProdTd.className = "num";
+
+        function refreshRowMetrics() {
+          const m = calcRowMetrics(item);
+          prodATd.textContent = formatPln(m.prodA);
+          prodBTd.textContent = formatPln(m.prodB);
+          netAvgTd.textContent = formatPln(m.netAvg);
+          netAvgProdTd.textContent = formatPln(m.netAvgProd);
+          renderListingTotals();
+        }
+
+        const nameTd = document.createElement("td");
+        nameTd.appendChild(
+          makeCellInput(item.name, "text", "", (val) => {
+            item.name = val;
+            saveListingToStorage();
+          })
+        );
+        row.appendChild(nameTd);
+
+        const qtyTd = document.createElement("td");
+        qtyTd.className = "num";
+        const qtyInp = makeCellInput(item.quantity, "number", "cell-input-num", (val) => {
+          item.quantity = val;
+          saveListingToStorage();
+          refreshRowMetrics();
+        });
+        qtyInp.min = "0.01";
+        qtyTd.appendChild(qtyInp);
+        row.appendChild(qtyTd);
+
+        const offerATd = document.createElement("td");
+        const priceAInp = makeCellInput(item.price_a, "number", "cell-input-num", (val) => {
+          item.price_a = val;
+          saveListingToStorage();
+          refreshRowMetrics();
+        });
+        priceAInp.min = "0.01";
+        offerATd.appendChild(priceAInp);
+        if (item.currency_note_a) {
+          const noteA = document.createElement("div");
+          noteA.className = "meta";
+          noteA.textContent = item.currency_note_a;
+          offerATd.appendChild(noteA);
+        }
+        const linkAInp = makeCellInput(item.link_a, "text", "cell-input-link", (val) => {
+          item.link_a = val;
+          saveListingToStorage();
+        });
+        linkAInp.placeholder = "Link A lub sklep";
+        offerATd.appendChild(linkAInp);
+        row.appendChild(offerATd);
+
+        const offerBTd = document.createElement("td");
+        const priceBInp = makeCellInput(item.price_b, "number", "cell-input-num", (val) => {
+          item.price_b = val;
+          saveListingToStorage();
+          refreshRowMetrics();
+        });
+        priceBInp.min = "0.01";
+        offerBTd.appendChild(priceBInp);
+        if (item.currency_note_b) {
+          const noteB = document.createElement("div");
+          noteB.className = "meta";
+          noteB.textContent = item.currency_note_b;
+          offerBTd.appendChild(noteB);
+        }
+        const linkBInp = makeCellInput(item.link_b, "text", "cell-input-link", (val) => {
+          item.link_b = val;
+          saveListingToStorage();
+        });
+        linkBInp.placeholder = "Link B";
+        offerBTd.appendChild(linkBInp);
+        row.appendChild(offerBTd);
+
+        const vatTd = document.createElement("td");
+        vatTd.className = "num";
+        const vatInp = makeCellInput(item.vat_percent, "number", "cell-input-vat", (val) => {
+          item.vat_percent = val;
+          saveListingToStorage();
+          refreshRowMetrics();
+        });
+        vatInp.min = "0";
+        vatInp.max = "100";
+        vatTd.appendChild(vatInp);
+        row.appendChild(vatTd);
+
+        row.appendChild(prodATd);
+        row.appendChild(prodBTd);
+        row.appendChild(netAvgTd);
+        row.appendChild(netAvgProdTd);
+
+        const actionTd = document.createElement("td");
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "danger-btn";
+        removeBtn.textContent = "Usuń";
+        removeBtn.addEventListener("click", () => {
+          listingItems.splice(idx, 1);
+          saveListingToStorage();
+          renderListing();
+        });
+        actionTd.appendChild(removeBtn);
+        row.appendChild(actionTd);
+
+        listingBody.appendChild(row);
+        refreshRowMetrics();
+      });
+    }
+
+    clearListingBtn.addEventListener("click", () => {
+      listingItems = [];
+      saveListingToStorage();
+      renderListing();
+    });
+
+    exportXlsxBtn.addEventListener("click", async () => {
+      listingError.classList.add("hidden");
+      if (listingItems.length === 0) return;
+
+      const payloadItems = [];
+      for (let i = 0; i < listingItems.length; i += 1) {
+        const it = listingItems[i];
+        const qty = parseNum(it.quantity, 0);
+        const priceA = parseNum(it.price_a, 0);
+        const priceB = parseNum(it.price_b, 0);
+        const vatPct = parseNum(it.vat_percent, -1);
+        if (!String(it.name || "").trim() || !String(it.link_a || "").trim() || !String(it.link_b || "").trim()) {
+          listingError.textContent = `Wiersz #${i + 1}: uzupełnij nazwę oraz Link A i Link B.`;
+          listingError.classList.remove("hidden");
+          return;
+        }
+        if (qty <= 0 || priceA <= 0 || priceB <= 0 || vatPct < 0 || vatPct > 100) {
+          listingError.textContent = `Wiersz #${i + 1}: sprawdź liczbę sztuk, ceny (> 0) i stawkę VAT (0–100%).`;
+          listingError.classList.remove("hidden");
+          return;
+        }
+        payloadItems.push({
+          name: String(it.name).trim(),
+          quantity: String(qty),
+          price_a: String(priceA),
+          link_a: String(it.link_a).trim(),
+          price_b: String(priceB),
+          link_b: String(it.link_b).trim(),
+          vat_percent: String(vatPct),
+          checked_at: it.checked_at || todayIsoDate(),
+        });
+      }
+
+      exportXlsxBtn.disabled = true;
+      exportXlsxBtn.textContent = "Generowanie .xlsx...";
+      try {
+        const res = await fetch("/api/export/xlsx", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: payloadItems,
+            filename: exportFilenameInput.value.trim() || null,
+          }),
+        });
+        if (!res.ok) {
+          let detail = `Błąd HTTP ${res.status}`;
+          try {
+            const errData = await res.json();
+            if (errData.detail) detail = typeof errData.detail === "string" ? errData.detail : JSON.stringify(errData.detail);
+          } catch {}
+          throw new Error(detail);
+        }
+
+        const blob = await res.blob();
+        const disposition = res.headers.get("Content-Disposition") || "";
+        const match = disposition.match(/filename="([^"]+)"/);
+        const downloadName = match ? match[1] : `rozeznanie-rynku-${todayIsoDate()}.xlsx`;
+
+        const objectUrl = URL.createObjectURL(blob);
+        const dl = document.createElement("a");
+        dl.href = objectUrl;
+        dl.download = downloadName;
+        document.body.appendChild(dl);
+        dl.click();
+        dl.remove();
+        URL.revokeObjectURL(objectUrl);
+      } catch (err) {
+        listingError.textContent = err.message || "Nie udało się wygenerować pliku .xlsx.";
+        listingError.classList.remove("hidden");
+      } finally {
+        exportXlsxBtn.disabled = false;
+        exportXlsxBtn.textContent = "Eksportuj do Excela (.xlsx)";
+      }
+    });
+
+    renderListing();
   </script>
 </body>
 </html>

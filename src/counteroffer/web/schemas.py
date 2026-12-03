@@ -82,6 +82,7 @@ class QuerySummaryResponse(BaseModel):
     base_store: str
     base_price: str
     base_currency: str
+    base_price_pln: str | None = None
     product_code: str | None
     base_url: str | None = None
 
@@ -123,3 +124,37 @@ class SearchReportResponse(BaseModel):
     unresponsive_engines: list[UnresponsiveEngineResponse]
     counteroffers: list[CounterofferItemResponse]
     rejected: list[RejectedCandidateResponse]
+
+
+class ExportListingItemRequest(BaseModel):
+    """Single item row submitted for Excel listing export."""
+
+    name: str = Field(..., min_length=1, max_length=300)
+    quantity: Decimal = Field(..., gt=0, le=100000)
+    price_a: Decimal = Field(..., gt=0)
+    link_a: str = Field(..., min_length=1, max_length=2000)
+    price_b: Decimal = Field(..., gt=0)
+    link_b: str = Field(..., min_length=1, max_length=2000)
+    vat_percent: Decimal = Field(Decimal("23"), ge=0, le=100)
+    checked_at: str | None = Field(None, max_length=32)
+
+    @field_validator("name", "link_a", "link_b", "checked_at")
+    @classmethod
+    def _strip_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def _require_non_empty_links_and_name(self) -> "ExportListingItemRequest":
+        if not self.name or not self.link_a or not self.link_b:
+            raise ValueError("Nazwa oraz pola Link A i Link B nie mogą być puste.")
+        return self
+
+
+class ExportXlsxRequest(BaseModel):
+    """Request payload for stateless Excel (.xlsx) listing export."""
+
+    items: list[ExportListingItemRequest] = Field(..., min_length=1, max_length=500)
+    filename: str | None = Field(None, max_length=120)
