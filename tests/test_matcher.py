@@ -4,8 +4,8 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from counteroffer.cli import main
-from counteroffer.matcher import evaluate_candidate, rank_counteroffers
-from counteroffer.models import (
+from counteroffer.domain.matcher import evaluate_candidate, rank_counteroffers
+from counteroffer.domain.models import (
     Availability,
     CounterofferQuery,
     ExtractedOffer,

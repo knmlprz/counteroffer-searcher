@@ -4,8 +4,8 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from counteroffer.models import CounterofferQuery
-from counteroffer.searxng import DEFAULT_ENGINES, SearxngClient, build_queries
+from counteroffer.domain.models import CounterofferQuery
+from counteroffer.search import DEFAULT_ENGINES, SearxngClient, build_queries
 
 
 def test_build_queries_quotes_product_code_in_name_or_appends() -> None:

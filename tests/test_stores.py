@@ -1,6 +1,6 @@
 """Tests for store domain normalization and filtering."""
 
-from counteroffer.stores import (
+from counteroffer.domain.stores import (
     classify_non_product_url,
     extract_domain,
     is_blocked_domain,

@@ -2,19 +2,35 @@
 
 from __future__ import annotations
 
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
+from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlparse
 
 from curl_cffi import requests as curl_requests
 
-from .extractor import fetch_and_extract
-from .matcher import evaluate_candidate, rank_counteroffers
-from .models import (
+from .domain.matcher import evaluate_candidate, rank_counteroffers
+from .domain.models import (
+    Availability,
+    BaseProductExtraction,
     CounterofferQuery,
     RankedCounteroffer,
     RejectedCandidate,
     SearchReport,
+)
+from .domain.stores import (
+    extract_domain,
+    is_blocked_domain,
+    is_hybrid_marketplace,
+    strip_tracking_params,
+)
+from .extraction import (
+    extract_clean_title_from_html,
+    extract_offer_from_html,
+    extract_partial_from_html,
+    fetch_and_extract,
+    fetch_html_page,
 )
 from .search import (
     DEFAULT_CACHE_PATH,
@@ -22,6 +38,207 @@ from .search import (
     DEFAULT_ENGINES,
     create_search_client,
 )
+
+
+class BaseUrlValidationError(ValueError):
+    """Raised when a base offer URL is invalid or points to a disallowed marketplace."""
+
+
+def normalize_base_url(raw_url: str) -> str:
+    """Validate and normalize a user-supplied base product URL."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        raise BaseUrlValidationError("Podaj poprawny adres URL oferty bazowej.")
+
+    if "://" in cleaned:
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            raise BaseUrlValidationError("Obsługiwane są wyłącznie linki http:// oraz https://.")
+        normalized = cleaned
+    else:
+        normalized = f"https://{cleaned}"
+        parsed = urlparse(normalized)
+
+    domain = extract_domain(normalized)
+    if not domain or "." not in domain:
+        raise BaseUrlValidationError("Podaj pełny, poprawny adres URL oferty bazowej.")
+
+    return strip_tracking_params(normalized)
+
+
+def _validate_base_store_domain(domain: str, allow_hybrid_marketplaces: bool) -> list[str]:
+    """Validate base store domain against marketplace blocklist and hybrid rules."""
+    if is_blocked_domain(domain):
+        raise BaseUrlValidationError(
+            f"Link pochodzi z marketplace lub agregatora ofert ({domain}). "
+            "Wybierz ofertę z innego, bezpośredniego sklepu."
+        )
+    if is_hybrid_marketplace(domain):
+        if not allow_hybrid_marketplaces:
+            raise BaseUrlValidationError(
+                f"Sklep {domain} jest sklepem hybrydowym (zawiera oferty zewnętrznych sprzedawców). "
+                "Wybierz inny sklep lub odznacz opcję odrzucania sklepów hybrydowych."
+            )
+        return [
+            f"Sklep {domain} jest sklepem hybrydowym — upewnij się, że oferta bazowa pochodzi "
+            "bezpośrednio od sklepu, a nie od zewnętrznego sprzedawcy."
+        ]
+    return []
+
+
+def extract_base_product_from_url(
+    raw_url: str,
+    timeout: float = 10.0,
+    allow_hybrid_marketplaces: bool = True,
+) -> BaseProductExtraction:
+    """Fetch a base product URL and extract regular price, cleaned title, store, and code."""
+    url = normalize_base_url(raw_url)
+    domain = extract_domain(url)
+    warnings = _validate_base_store_domain(domain, allow_hybrid_marketplaces)
+
+    final_url, content, fetch_error = fetch_html_page(url, timeout=timeout)
+    final_domain = extract_domain(final_url) or domain
+    if final_domain != domain:
+        warnings = _validate_base_store_domain(final_domain, allow_hybrid_marketplaces)
+        domain = final_domain
+
+    if fetch_error or content is None:
+        return BaseProductExtraction(
+            url=final_url,
+            base_store=domain,
+            hybrid_marketplace_warning=is_hybrid_marketplace(domain),
+            warnings=warnings,
+            error=(
+                f"Nie udało się pobrać strony ({fetch_error or 'brak odpowiedzi'}). "
+                "Uzupełnij brakujące pola ręcznie."
+            ),
+        )
+
+    offer = extract_offer_from_html(final_url, domain, content)
+    if offer is not None:
+        cleaned_title = extract_clean_title_from_html(content, domain, fallback=offer.title) or offer.title
+        missing_title_err = None if cleaned_title else "Nie udało się odczytać nazwy produktu — wpisz ją ręcznie."
+        offer_warnings = list(warnings)
+        if offer.availability == Availability.OUT_OF_STOCK:
+            offer_warnings.append("Produkt na podanej stronie jest oznaczony jako niedostępny.")
+        elif offer.availability == Availability.PREORDER:
+            offer_warnings.append("Produkt na podanej stronie ma status przedsprzedaży.")
+        return BaseProductExtraction(
+            url=final_url,
+            base_store=domain,
+            product_name=cleaned_title or None,
+            base_price=offer.price,
+            base_currency=offer.currency,
+            product_code=offer.sku,
+            availability=offer.availability,
+            hybrid_marketplace_warning=offer.hybrid_marketplace_warning,
+            warnings=offer_warnings,
+            error=missing_title_err,
+        )
+
+    partial_name, partial_sku, partial_avail = extract_partial_from_html(domain, content)
+    partial_warnings = list(warnings)
+    if partial_avail == Availability.OUT_OF_STOCK:
+        partial_warnings.append("Produkt na podanej stronie jest oznaczony jako niedostępny.")
+    return BaseProductExtraction(
+        url=final_url,
+        base_store=domain,
+        product_name=partial_name,
+        base_price=None,
+        base_currency="PLN",
+        product_code=partial_sku,
+        availability=partial_avail,
+        hybrid_marketplace_warning=is_hybrid_marketplace(domain),
+        warnings=partial_warnings,
+        error=(
+            "Nie udało się odczytać ceny ze strony (np. cena ładowana przez JavaScript). "
+            "Uzupełnij brakujące pola ręcznie."
+        ),
+    )
+
+
+def resolve_query_from_inputs(
+    *,
+    base_url: str | None = None,
+    product_name: str | None = None,
+    base_store: str | None = None,
+    base_price: Decimal | None = None,
+    base_currency: str | None = None,
+    product_code: str | None = None,
+    max_candidates: int = 15,
+    include_unavailable: bool = False,
+    allow_hybrid_marketplaces: bool = True,
+    allow_used: bool = False,
+    request_timeout: float = 10.0,
+) -> tuple[CounterofferQuery, list[str]]:
+    """Build a CounterofferQuery from manual fields, a base URL, or a combination of both."""
+    cleaned_url = (base_url or "").strip() or None
+    cleaned_name = (product_name or "").strip() or None
+    cleaned_store = (base_store or "").strip() or None
+    cleaned_currency = (base_currency or "").strip().upper() or None
+    cleaned_code = (product_code or "").strip() or None
+
+    warnings: list[str] = []
+    resolved_url: str | None = None
+
+    if cleaned_url is not None:
+        resolved_url = normalize_base_url(cleaned_url)
+        url_domain = extract_domain(resolved_url)
+        warnings = _validate_base_store_domain(url_domain, allow_hybrid_marketplaces)
+
+        # Avoid redundant network fetch (and preserve manual edits like clearing product_code)
+        # when all required base fields are already provided by the caller.
+        if not (cleaned_name and cleaned_store and base_price is not None):
+            extracted = extract_base_product_from_url(
+                resolved_url,
+                timeout=request_timeout,
+                allow_hybrid_marketplaces=allow_hybrid_marketplaces,
+            )
+            resolved_url = extracted.url
+            warnings = list(extracted.warnings)
+            cleaned_name = cleaned_name or extracted.product_name
+            cleaned_store = cleaned_store or extracted.base_store
+            if base_price is None:
+                base_price = extracted.base_price
+            cleaned_currency = cleaned_currency or extracted.base_currency or "PLN"
+
+            missing: list[str] = []
+            if not cleaned_name:
+                missing.append("nazwę produktu")
+            if not cleaned_store:
+                missing.append("sklep bazowy")
+            if base_price is None:
+                missing.append("cenę bazową")
+            if missing:
+                prefix = extracted.error or "Nie udało się pobrać wszystkich danych z linku."
+                raise ValueError(f"{prefix} Brakuje pól: {', '.join(missing)}.")
+        else:
+            cleaned_currency = cleaned_currency or "PLN"
+    else:
+        if not cleaned_name or not cleaned_store or base_price is None:
+            raise ValueError(
+                "Podaj nazwę przedmiotu, sklep bazowy i cenę bazową albo wklej link do oferty."
+            )
+        cleaned_currency = cleaned_currency or "PLN"
+
+    if base_price <= 0:
+        raise ValueError("Cena bazowa musi być większa od zera.")
+
+    return (
+        CounterofferQuery(
+            product_name=cleaned_name,
+            base_store=cleaned_store,
+            base_price=base_price,
+            base_currency=cleaned_currency,
+            product_code=cleaned_code,
+            base_url=resolved_url,
+            max_candidates=max_candidates,
+            include_unavailable=include_unavailable,
+            allow_hybrid_marketplaces=allow_hybrid_marketplaces,
+            allow_used=allow_used,
+        ),
+        warnings,
+    )
 
 
 def find_counteroffers(
@@ -123,3 +340,81 @@ def find_counteroffers(
         rejected=rejected,
         unresponsive_engines=unresponsive_engines,
     )
+
+
+def load_env_file(env_path: Path = Path(".env")) -> None:
+    """Load non-empty KEY=VALUE pairs from a local .env file without overriding shell env."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export ") :].strip()
+        key, _, value = line.partition("=")
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and value:
+            os.environ.setdefault(key, value)
+
+
+def base_product_to_dict(extracted: BaseProductExtraction) -> dict:
+    """Serialize a BaseProductExtraction into a JSON-compatible dictionary."""
+    return {
+        "url": extracted.url,
+        "base_store": extracted.base_store,
+        "product_name": extracted.product_name,
+        "base_price": str(extracted.base_price) if extracted.base_price is not None else None,
+        "base_currency": extracted.base_currency,
+        "product_code": extracted.product_code,
+        "availability": extracted.availability.value,
+        "hybrid_marketplace_warning": extracted.hybrid_marketplace_warning,
+        "warnings": list(extracted.warnings),
+        "error": extracted.error,
+    }
+
+
+def report_to_dict(report: SearchReport) -> dict:
+    """Serialize a SearchReport into a JSON-compatible dictionary."""
+    return {
+        "query": {
+            "product_name": report.query.product_name,
+            "base_store": report.query.base_store,
+            "base_price": str(report.query.base_price),
+            "base_currency": report.query.base_currency,
+            "product_code": report.query.product_code,
+            "base_url": report.query.base_url,
+        },
+        "provider": report.provider,
+        "queries_sent": report.queries_sent,
+        "warnings": list(report.warnings),
+        "unresponsive_engines": [
+            {"engine": engine, "reason": reason}
+            for engine, reason in report.unresponsive_engines
+        ],
+        "counteroffers": [
+            {
+                "domain": item.offer.domain,
+                "title": item.offer.title,
+                "price": str(item.offer.price),
+                "currency": item.offer.currency,
+                "price_pln": str(item.offer.price_pln),
+                "price_diff_pln": str(item.price_diff_pln),
+                "price_ratio": item.price_ratio,
+                "availability": item.offer.availability.value,
+                "match_score": item.match_score,
+                "code_matched": item.code_matched,
+                "source": item.offer.source,
+                "is_promotional": item.offer.is_promotional,
+                "promo_price": str(item.offer.promo_price) if item.offer.promo_price else None,
+                "hybrid_marketplace_warning": item.offer.hybrid_marketplace_warning,
+                "url": item.offer.url,
+            }
+            for item in report.counteroffers
+        ],
+        "rejected": [
+            {"domain": r.domain, "reason": r.reason, "url": r.url}
+            for r in report.rejected
+        ],
+    }
