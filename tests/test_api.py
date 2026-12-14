@@ -40,6 +40,12 @@ def test_index_serves_html_form() -> None:
     assert 'id="default_quantity"' in resp.text
     assert 'id="default_vat"' in resp.text
     assert "counteroffer_listing_v1" in resp.text
+    assert 'id="tab-batch"' in resp.text
+    assert 'id="batch-single-url"' in resp.text
+    assert 'id="batch-urls-text"' in resp.text
+    assert 'id="batch-file-input"' in resp.text
+    assert 'id="batch-results-card"' in resp.text
+    assert 'id="batch-add-best-btn"' in resp.text
 
 
 def test_post_counteroffers_returns_serialized_report() -> None:
@@ -395,3 +401,77 @@ def test_post_export_xlsx_streams_valid_workbook_and_validates_payload() -> None
     assert ws["D2"].value == "=C2*B2"
     assert ws["I2"].value == "=C2/(1+M2)"
     assert ws["L3"].value == "=SUM(L2:L2)"
+
+
+def test_post_counteroffers_batch_handles_list_text_dedup_and_partial_errors() -> None:
+    html_a = b"""
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Czujnik DHT22",
+        "offers": {"@type": "Offer", "price": "19.90", "priceCurrency": "PLN"}
+      }
+      </script>
+    </head><body></body></html>
+    """
+    html_b = b"""
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Raspberry Pi 5 8GB",
+        "offers": {"@type": "Offer", "price": "369.00", "priceCurrency": "PLN"}
+      }
+      </script>
+    </head><body></body></html>
+    """
+
+    def fake_fetch(url: str, timeout: float = 10.0):
+        if "botland.com.pl" in url:
+            return (url, html_a, None)
+        if "kamami.pl" in url:
+            return (url, html_b, None)
+        return (url, None, "HTTP 403")
+
+    with (
+        patch("counteroffer.service.fetch_html_page", side_effect=fake_fetch),
+        patch("counteroffer.service.find_counteroffers") as mock_find,
+    ):
+        mock_find.side_effect = lambda query, **_: SearchReport(
+            query=query,
+            provider="serper",
+            queries_sent=[f"{query.product_name} cena"],
+        )
+
+        with TestClient(app) as client:
+            empty_resp = client.post("/api/counteroffers/batch", json={"urls": [], "urls_text": "  # comment\n"})
+            assert empty_resp.status_code == 422
+
+            resp = client.post(
+                "/api/counteroffers/batch",
+                json={
+                    "urls": ["https://botland.com.pl/dht22?utm_source=test"],
+                    "urls_text": (
+                        "# Lista z pliku\n"
+                        "https://botland.com.pl/dht22\n"
+                        "https://allegro.pl/oferta/blocked-1\n"
+                        "https://kamami.pl/rpi5\n"
+                    ),
+                    "provider": "serper",
+                },
+            )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert body["items"][0]["ok"] is True
+    assert body["items"][0]["report"]["query"]["product_name"] == "Czujnik DHT22"
+    assert body["items"][1]["ok"] is False
+    assert "marketplace" in body["items"][1]["error"].lower()
+    assert body["items"][2]["ok"] is True
+    assert body["items"][2]["report"]["query"]["product_name"] == "Raspberry Pi 5 8GB"

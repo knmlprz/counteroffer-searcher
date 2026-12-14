@@ -7,15 +7,20 @@ import json
 import os
 import sys
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
 
-from .domain.models import Availability, SearchReport
+from .domain.models import Availability, BatchSearchReport, SearchReport
 from .search import DEFAULT_ENGINES, SearchError
 from .service import (
+    batch_report_to_dict,
     find_counteroffers,
+    find_counteroffers_batch,
     load_env_file,
+    load_urls_from_file,
+    parse_urls_text,
     report_to_dict,
     resolve_query_from_inputs,
 )
@@ -54,9 +59,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--url",
-        dest="base_url",
+        "--urls",
+        dest="base_urls",
+        nargs="+",
+        action="extend",
+        default=[],
+        help=(
+            "Jeden lub więcej linków do artykułów w sklepach bazowych "
+            "(można podać kilka po spacji lub powtórzyć --url)"
+        ),
+    )
+    parser.add_argument(
+        "--urls-file",
+        "-f",
+        dest="urls_file",
         default=None,
-        help="Link do artykułu w sklepie bazowym (automatycznie pobiera nazwę, sklep, cenę i kod)",
+        help="Plik tekstowy z listą linków (jeden link w linii; '-' wczytuje ze stdin)",
     )
     parser.add_argument(
         "--base-store",
@@ -225,6 +243,47 @@ def _render_report(report: SearchReport, verbose: bool, console: Console) -> Non
             console.print(f"  • [dim]{item.domain}[/dim] — {item.reason} ({item.url})")
 
 
+def _render_batch_report(batch_report: BatchSearchReport, verbose: bool, console: Console) -> None:
+    total = len(batch_report.items)
+    succeeded = 0
+    total_offers = 0
+
+    for idx, item in enumerate(batch_report.items, start=1):
+        console.rule(f"[bold cyan][{idx}/{total}][/bold cyan] {item.url}")
+        if item.error or item.report is None:
+            for warn in item.warnings:
+                console.print(f"[yellow]Uwaga:[/yellow] {warn}")
+            console.print(f"[red]Błąd:[/red] {item.error or 'nieznany błąd'}\n")
+            continue
+
+        succeeded += 1
+        total_offers += len(item.report.counteroffers)
+        _render_report(item.report, verbose=verbose, console=console)
+        console.print()
+
+    failed = total - succeeded
+    console.rule("[bold]Podsumowanie[/bold]")
+    console.print(
+        f"Przetworzono linków: [bold]{total}[/bold] | "
+        f"Sukces: [green]{succeeded}[/green] | "
+        f"Błędy: [red]{failed}[/red] | "
+        f"Łącznie kontrofert: [cyan]{total_offers}[/cyan]"
+    )
+
+
+def _collect_cli_urls(base_urls: list[str], urls_file: str | None) -> list[str]:
+    chunks: list[str] = []
+    if urls_file is not None:
+        if urls_file == "-":
+            chunks.append(sys.stdin.read())
+        else:
+            file_urls = load_urls_from_file(Path(urls_file), deduplicate=False)
+            chunks.append("\n".join(file_urls))
+    if base_urls:
+        chunks.append("\n".join(base_urls))
+    return parse_urls_text("\n".join(chunks), deduplicate=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     load_env_file()
     parser = build_parser()
@@ -232,12 +291,56 @@ def main(argv: list[str] | None = None) -> int:
     console = Console()
     err_console = Console(stderr=True)
 
-    if not args.base_url and (not args.product or not args.base_store or args.base_price is None):
-        parser.error("Podaj nazwę produktu, --base-store i --base-price albo użyj --url.")
+    try:
+        collected_urls = _collect_cli_urls(args.base_urls, args.urls_file)
+    except OSError as exc:
+        err_console.print(f"[red]Błąd:[/red] {exc}")
+        return 1
+
+    if args.urls_file is not None and not collected_urls:
+        err_console.print("[red]Błąd:[/red] Plik z linkami nie zawiera żadnych adresów URL.")
+        return 1
+
+    is_batch_mode = args.urls_file is not None or len(collected_urls) > 1
+    if is_batch_mode:
+        if (
+            args.product
+            or args.base_store
+            or args.base_price is not None
+            or args.product_code
+            or args.currency
+        ):
+            parser.error(
+                "Opcje pojedynczego produktu (nazwa, --base-store, --base-price, --currency, --code) "
+                "nie mogą być używane z wieloma linkami ani z --urls-file."
+            )
+        engines = tuple(e.strip() for e in args.engines.split(",") if e.strip())
+        batch_report = find_counteroffers_batch(
+            collected_urls,
+            max_candidates=args.max_results,
+            include_unavailable=args.include_unavailable,
+            allow_hybrid_marketplaces=not args.strict_no_hybrid,
+            allow_used=args.allow_used,
+            provider=args.provider,
+            api_key=args.api_key,
+            searxng_url=args.searxng_url,
+            engines=engines,
+            use_cache=not args.no_cache,
+        )
+        if args.as_json:
+            print(json.dumps(batch_report_to_dict(batch_report), ensure_ascii=False, indent=2))
+        else:
+            _render_batch_report(batch_report, verbose=args.verbose, console=console)
+        has_success = any(item.report is not None and item.error is None for item in batch_report.items)
+        return 0 if has_success else 1
+
+    single_url = collected_urls[0] if collected_urls else None
+    if not single_url and (not args.product or not args.base_store or args.base_price is None):
+        parser.error("Podaj nazwę produktu, --base-store i --base-price albo użyj --url / --urls-file.")
 
     try:
         query, warnings = resolve_query_from_inputs(
-            base_url=args.base_url,
+            base_url=single_url,
             product_name=args.product,
             base_store=args.base_store,
             base_price=args.base_price,

@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from ..service import parse_urls_text
+
 
 class BaseExtractRequest(BaseModel):
     """Request payload for extracting base product details from a store URL."""
@@ -124,6 +126,49 @@ class SearchReportResponse(BaseModel):
     unresponsive_engines: list[UnresponsiveEngineResponse]
     counteroffers: list[CounterofferItemResponse]
     rejected: list[RejectedCandidateResponse]
+
+
+class BatchCounterofferRequest(BaseModel):
+    """Request payload for searching counteroffers across multiple base URLs."""
+
+    urls: list[str] = Field(default_factory=list, max_length=100)
+    urls_text: str | None = Field(None, max_length=50000)
+    provider: Literal["auto", "searxng", "brave", "serper", "serper-shopping"] = "auto"
+    max_results: int = Field(15, ge=1, le=50)
+    include_unavailable: bool = False
+    allow_hybrid_marketplaces: bool = True
+    allow_used: bool = False
+    use_cache: bool = True
+
+    @model_validator(mode="after")
+    def _merge_and_validate_urls(self) -> "BatchCounterofferRequest":
+        chunks: list[str] = []
+        if self.urls:
+            chunks.append("\n".join(self.urls))
+        if self.urls_text:
+            chunks.append(self.urls_text)
+        merged = parse_urls_text("\n".join(chunks), deduplicate=True)
+        if not merged:
+            raise ValueError("Podaj co najmniej jeden link w polu urls lub urls_text.")
+        if len(merged) > 100:
+            raise ValueError("Maksymalna liczba linków w jednym zapytaniu wsadowym to 100.")
+        self.urls = merged
+        return self
+
+
+class BatchCounterofferItemResponse(BaseModel):
+    url: str
+    ok: bool
+    error: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    report: SearchReportResponse | None = None
+
+
+class BatchCounterofferResponse(BaseModel):
+    total: int
+    succeeded: int
+    failed: int
+    items: list[BatchCounterofferItemResponse]
 
 
 class ExportListingItemRequest(BaseModel):

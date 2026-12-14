@@ -20,8 +20,10 @@ from ..search import DEFAULT_ENGINES, SearchError, resolve_provider_name
 from ..service import (
     BaseUrlValidationError,
     base_product_to_dict,
+    batch_report_to_dict,
     extract_base_product_from_url,
     find_counteroffers,
+    find_counteroffers_batch,
     load_env_file,
     report_to_dict,
     resolve_query_from_inputs,
@@ -29,6 +31,8 @@ from ..service import (
 from .schemas import (
     BaseExtractRequest,
     BaseExtractResponse,
+    BatchCounterofferRequest,
+    BatchCounterofferResponse,
     CounterofferRequest,
     ExportXlsxRequest,
     SearchReportResponse,
@@ -83,14 +87,10 @@ async def extract_base_product(payload: BaseExtractRequest) -> dict:
     return base_product_to_dict(extracted)
 
 
-@app.post("/api/counteroffers", response_model=SearchReportResponse)
-async def search_counteroffers(payload: CounterofferRequest) -> dict:
-    """Run counteroffer discovery in a worker thread without blocking the event loop."""
-    load_env_file()
-    provider = payload.provider
+def _resolve_search_runtime(requested_provider: str) -> tuple[str, str, tuple[str, ...]]:
+    provider = requested_provider
     if provider == "auto":
         provider = os.environ.get("COUNTEROFFER_PROVIDER", "auto")
-
     searxng_url = os.environ.get("SEARXNG_URL", "http://localhost:8080")
     engines_env = os.environ.get("SEARXNG_ENGINES", "")
     engines = (
@@ -98,6 +98,14 @@ async def search_counteroffers(payload: CounterofferRequest) -> dict:
         if engines_env
         else DEFAULT_ENGINES
     )
+    return provider, searxng_url, engines
+
+
+@app.post("/api/counteroffers", response_model=SearchReportResponse)
+async def search_counteroffers(payload: CounterofferRequest) -> dict:
+    """Run counteroffer discovery in a worker thread without blocking the event loop."""
+    load_env_file()
+    provider, searxng_url, engines = _resolve_search_runtime(payload.provider)
 
     try:
         query, warnings = await asyncio.to_thread(
@@ -129,6 +137,27 @@ async def search_counteroffers(payload: CounterofferRequest) -> dict:
     if warnings:
         report.warnings = [*warnings, *report.warnings]
     return report_to_dict(report)
+
+
+@app.post("/api/counteroffers/batch", response_model=BatchCounterofferResponse)
+async def search_counteroffers_batch(payload: BatchCounterofferRequest) -> dict:
+    """Run counteroffer discovery for multiple base URLs in a worker thread."""
+    load_env_file()
+    provider, searxng_url, engines = _resolve_search_runtime(payload.provider)
+
+    batch_report = await asyncio.to_thread(
+        find_counteroffers_batch,
+        payload.urls,
+        max_candidates=payload.max_results,
+        include_unavailable=payload.include_unavailable,
+        allow_hybrid_marketplaces=payload.allow_hybrid_marketplaces,
+        allow_used=payload.allow_used,
+        provider=provider,
+        searxng_url=searxng_url,
+        engines=engines,
+        use_cache=payload.use_cache,
+    )
+    return batch_report_to_dict(batch_report)
 
 
 def _sanitize_xlsx_filename(raw_name: str | None) -> str:

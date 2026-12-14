@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +16,8 @@ from .domain.matcher import evaluate_candidate, rank_counteroffers, to_pln
 from .domain.models import (
     Availability,
     BaseProductExtraction,
+    BatchItemResult,
+    BatchSearchReport,
     CounterofferQuery,
     RankedCounteroffer,
     RejectedCandidate,
@@ -36,8 +40,12 @@ from .search import (
     DEFAULT_CACHE_PATH,
     DEFAULT_CACHE_TTL_SECONDS,
     DEFAULT_ENGINES,
+    SearchError,
     create_search_client,
 )
+
+_LIST_PREFIX_RE = re.compile(r"^(?:[-*•]\s+|\d+[.)]\s+)")
+_INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
 
 
 class BaseUrlValidationError(ValueError):
@@ -64,6 +72,55 @@ def normalize_base_url(raw_url: str) -> str:
         raise BaseUrlValidationError("Podaj pełny, poprawny adres URL oferty bazowej.")
 
     return strip_tracking_params(normalized)
+
+
+def _dedup_url_key(raw_url: str) -> str:
+    try:
+        return normalize_base_url(raw_url)
+    except BaseUrlValidationError:
+        return raw_url.strip()
+
+
+def parse_urls_text(raw_text: str, *, deduplicate: bool = True) -> list[str]:
+    """Parse one or more URLs from plain text (one per line or whitespace-separated).
+
+    Ignores blank lines, lines starting with `#`, inline comments preceded by whitespace,
+    and common bullet/numbered list prefixes (`- `, `* `, `1. `). Commas inside URLs
+    (such as `empik.com/produkt,123,p`) are preserved.
+    """
+    urls: list[str] = []
+    seen: set[str] = set()
+
+    for raw_line in raw_text.splitlines():
+        line = raw_line.lstrip("\ufeff").strip()
+        if not line or line.startswith("#"):
+            continue
+        line = _INLINE_COMMENT_RE.sub("", line).strip()
+        if not line:
+            continue
+        line = _LIST_PREFIX_RE.sub("", line).strip()
+        if not line:
+            continue
+
+        for token in line.split():
+            cleaned = token.strip().strip("<>\"'")
+            if not cleaned:
+                continue
+            if deduplicate:
+                key = _dedup_url_key(cleaned)
+                if key in seen:
+                    continue
+                seen.add(key)
+            urls.append(cleaned)
+
+    return urls
+
+
+def load_urls_from_file(path: Path, *, deduplicate: bool = True) -> list[str]:
+    """Load and parse a list of base product URLs from a UTF-8 text file."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Nie znaleziono pliku z linkami: {path}")
+    return parse_urls_text(path.read_text(encoding="utf-8-sig"), deduplicate=deduplicate)
 
 
 def _validate_base_store_domain(domain: str, allow_hybrid_marketplaces: bool) -> list[str]:
@@ -342,6 +399,75 @@ def find_counteroffers(
     )
 
 
+def find_counteroffers_batch(
+    urls: Sequence[str],
+    *,
+    max_candidates: int = 15,
+    include_unavailable: bool = False,
+    allow_hybrid_marketplaces: bool = True,
+    allow_used: bool = False,
+    provider: str = "auto",
+    api_key: str | None = None,
+    searxng_url: str = "http://localhost:8080",
+    max_workers: int = 6,
+    request_timeout: float = 10.0,
+    engines: tuple[str, ...] | list[str] | None = DEFAULT_ENGINES,
+    use_cache: bool = True,
+    cache_path: Path = DEFAULT_CACHE_PATH,
+    cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
+) -> BatchSearchReport:
+    """Resolve and search counteroffers for multiple base URLs sequentially."""
+    items: list[BatchItemResult] = []
+    for raw_url in urls:
+        cleaned_url = raw_url.strip()
+        if not cleaned_url:
+            continue
+        try:
+            query, warnings = resolve_query_from_inputs(
+                base_url=cleaned_url,
+                max_candidates=max_candidates,
+                include_unavailable=include_unavailable,
+                allow_hybrid_marketplaces=allow_hybrid_marketplaces,
+                allow_used=allow_used,
+                request_timeout=request_timeout,
+            )
+        except ValueError as exc:
+            items.append(BatchItemResult(url=cleaned_url, error=str(exc)))
+            continue
+
+        resolved_url = query.base_url or cleaned_url
+        try:
+            report = find_counteroffers(
+                query=query,
+                provider=provider,
+                api_key=api_key,
+                searxng_url=searxng_url,
+                max_workers=max_workers,
+                request_timeout=request_timeout,
+                engines=engines,
+                use_cache=use_cache,
+                cache_path=cache_path,
+                cache_ttl_seconds=cache_ttl_seconds,
+            )
+        except SearchError as exc:
+            items.append(
+                BatchItemResult(url=resolved_url, error=str(exc), warnings=list(warnings))
+            )
+            continue
+
+        if warnings:
+            report.warnings = [*warnings, *report.warnings]
+        items.append(
+            BatchItemResult(
+                url=resolved_url,
+                report=report,
+                warnings=list(report.warnings),
+            )
+        )
+
+    return BatchSearchReport(items=items)
+
+
 def load_env_file(env_path: Path = Path(".env")) -> None:
     """Load non-empty KEY=VALUE pairs from a local .env file without overriding shell env."""
     if not env_path.is_file():
@@ -418,5 +544,26 @@ def report_to_dict(report: SearchReport) -> dict:
         "rejected": [
             {"domain": r.domain, "reason": r.reason, "url": r.url}
             for r in report.rejected
+        ],
+    }
+
+
+def batch_report_to_dict(batch_report: BatchSearchReport) -> dict:
+    """Serialize a BatchSearchReport into a JSON-compatible dictionary."""
+    succeeded = sum(1 for item in batch_report.items if item.report is not None and item.error is None)
+    failed = len(batch_report.items) - succeeded
+    return {
+        "total": len(batch_report.items),
+        "succeeded": succeeded,
+        "failed": failed,
+        "items": [
+            {
+                "url": item.url,
+                "ok": item.report is not None and item.error is None,
+                "error": item.error,
+                "warnings": list(item.warnings),
+                "report": report_to_dict(item.report) if item.report is not None else None,
+            }
+            for item in batch_report.items
         ],
     }

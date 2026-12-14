@@ -110,3 +110,20 @@ class SearchReport:
     rejected: list[RejectedCandidate] = field(default_factory=list)
     unresponsive_engines: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class BatchItemResult:
+    """Result of processing a single base URL inside a batch counteroffer search."""
+
+    url: str
+    report: SearchReport | None = None
+    error: str | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class BatchSearchReport:
+    """Aggregated result of searching counteroffers for multiple base URLs."""
+
+    items: list[BatchItemResult] = field(default_factory=list)
